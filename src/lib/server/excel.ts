@@ -42,6 +42,10 @@ export const XTOTAL = xborders({
 
 export const xfill = (argb: string) => ({ type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb } })
 export const XCENTER = { horizontal: 'center' as const, vertical: 'middle' as const }
+/** نص عربي محاذاة يمين (ورقة RTL) مع التفاف النص داخل الخلية */
+export const XRIGHT = { horizontal: 'right' as const, vertical: 'middle' as const, wrapText: true }
+/** رأس الجدول — توسيط + التفاف النص ليستوعب العناوين الطويلة */
+export const XHEAD = { horizontal: 'center' as const, vertical: 'middle' as const, wrapText: true }
 
 /** تاريخ محلي YYYY-MM-DD — بدون انحراف UTC */
 export const xlsDateStr = (d: Date | string) => {

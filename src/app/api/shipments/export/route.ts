@@ -16,7 +16,7 @@ import { shipmentFieldVisibility } from '@/lib/server/prices'
 import { matchPermission } from '@/lib/permissions'
 import { shipmentStatusLabel } from '@/lib/shipment-catalog'
 import {
-  XL, XTHIN, XTOTAL, XCENTER, xfont, xfill, xlsDateStr,
+  XL, XTHIN, XTOTAL, XCENTER, XRIGHT, XHEAD, xfont, xfill, xlsDateStr,
   MONEY_FMT, QTY_FMT, SHIPMENT_STATUS_STYLE, xlsxResponse,
 } from '@/lib/server/excel'
 
@@ -30,6 +30,16 @@ const money = (v: unknown): number | null => {
   const n = Number(v)
   return Number.isFinite(n) && n !== 0 ? Math.round(n * 100) / 100 : null
 }
+/** تقريب لعشرينات — نفس دقة حسابات الخادم (round2) */
+const r2 = (n: number) => Math.round(n * 100) / 100
+// ── التسعير المزدوج — نفس معادلات صفحة الشحنات (queries.ts: rowGrand/rowContractorTotal) ──
+// بنود العميل (إيراد) = تعتيق + مبيت + تحويلة + دروب + عمولة (حقول *Customer)
+const custItemsSum = (s: any) => r2((Number(s.agingCustomer ?? 0) || 0) + (Number(s.overnightCustomer ?? 0) || 0) + (Number(s.transferCustomer ?? 0) || 0) + (Number(s.dropCustomer ?? 0) || 0) + (Number(s.commissionCustomer ?? 0) || 0))
+// بنود المقاول (تكلفة) = تعتيق + مبيت + تحويلة + دروب + عمولة (الحقول القديمة)
+const conItemsSum = (s: any) => r2((Number(s.aging ?? 0) || 0) + (Number(s.overnight ?? 0) || 0) + (Number(s.transfer ?? 0) || 0) + (Number(s.drop ?? 0) || 0) + (Number(s.commission ?? 0) || 0))
+// إجمالي العميل = نولون العميل + بنود العميل | إجمالي المقاول = نولون المقاول + بنود المقاول
+const custTotalOf = (s: any) => r2((Number(s.freightTotal ?? s.freightCost ?? 0) || 0) + custItemsSum(s))
+const conTotalOf = (s: any) => r2((Number(s.totalSuppliers ?? s.freightCost ?? 0) || 0) + conItemsSum(s))
 
 export async function GET(req: Request) {
   try {
@@ -96,14 +106,26 @@ export async function GET(req: Request) {
     C('الفرع', 12, 'text', true, (s) => s.branch?.name ?? '')
     C('تاريخ الشحن', 12, 'date', col.date, (s) => (s.date ? xlsDateStr(s.date) : ''))
     C('الحالة', 22, 'status', col.status, (s) => shipmentStatusLabel(s.status))
+    // ── التسعير المزدوج — نفس أعمدة صفحة الشحنات: نولون العميل + بنود العميل (كل بند منفصل + إجمالي) + إجمالي العميل،
+    //    ثم نولون المقاول + بنود المقاول (كل بند منفصل + إجمالي) + إجمالي المقاول، وعمود صافي الربح واحد = إجمالي العميل − إجمالي المقاول ──
     C('نولون العميل', 13, 'money', vis.freight, (s) => money(s.freightTotal ?? s.freightCost))
+    C('تعتيق العميل', 12, 'money', vis.canPrices, (s) => money(s.agingCustomer))
+    C('مبيت العميل', 12, 'money', vis.canPrices, (s) => money(s.overnightCustomer))
+    C('تحويلة العميل', 12, 'money', vis.canPrices, (s) => money(s.transferCustomer))
+    C('دروب العميل', 12, 'money', vis.canPrices, (s) => money(s.dropCustomer))
+    C('عمولة العميل', 12, 'money', vis.canPrices, (s) => money(s.commissionCustomer))
+    C('بنود العميل (إجمالي)', 14, 'money', vis.canPrices, (s) => money(custItemsSum(s)))
+    C('إجمالي العميل', 14, 'money', vis.grand, (s) => money(s.grand ?? custTotalOf(s)))
     C('نولون المقاول', 13, 'money', vis.suppliers, (s) => money(s.totalSuppliers))
-    C('هامش الربح', 12, 'money', vis.margin, (s) => money(s.margin))
-    C('تعتيق', 10, 'money', vis.aging, (s) => money(s.aging))
-    C('مبيت', 10, 'money', vis.overnight, (s) => money(s.overnight))
-    C('تحويلة', 10, 'money', vis.transfer, (s) => money(s.transfer))
-    C('دروب', 10, 'money', vis.drop, (s) => money(s.drop))
-    C('الإجمالي النقلة', 14, 'money', vis.grand, (s) => money(s.grand))
+    C('تعتيق المقاول', 12, 'money', vis.aging, (s) => money(s.aging))
+    C('مبيت المقاول', 12, 'money', vis.overnight, (s) => money(s.overnight))
+    C('تحويلة المقاول', 12, 'money', vis.transfer, (s) => money(s.transfer))
+    C('دروب المقاول', 12, 'money', vis.drop, (s) => money(s.drop))
+    C('عمولة المقاول', 12, 'money', vis.canPrices, (s) => money(s.commission))
+    C('بنود المقاول (إجمالي)', 14, 'money', vis.suppliers, (s) => money(conItemsSum(s)))
+    C('إجمالي المقاول', 14, 'money', vis.suppliers, (s) => money(s.contractorTotal ?? conTotalOf(s)))
+    // صافي الربح = إجمالي العميل − إجمالي المقاول (شامل كل البنود والعمولة) — سالب أحمر
+    C('صافي الربح', 13, 'money', vis.margin, (s) => money(s.tripMargin ?? r2(custTotalOf(s) - conTotalOf(s))))
     if (!defs.length) throw new ApiError(403, 'لا توجد أعمدة مصرّح بها للتصدير — اطلب صلاحيات الأعمدة من المدير')
 
     // ── بناء الملف ──
@@ -112,8 +134,19 @@ export async function GET(req: Request) {
     wb.created = new Date()
     const ws = wb.addWorksheet('الشحنات')
     ws.views = [{ rightToLeft: true, state: 'frozen', ySplit: 6 }]
-    defs.forEach((d) => { ws.columns = [...(ws.columns ?? []), { width: d.width }] })
+    // عرض العمود يستوعب العنوان كاملًا (عرض العنوان + هامش) — والتفاف النص يغطي الباقي
+    defs.forEach((d) => { ws.columns = [...(ws.columns ?? []), { width: Math.max(d.width, d.header.length + 5) }] })
     const lastCol = defs.length
+
+    // إعداد الطباعة — A4 عرضي بحجم صفحة واحدة عرضيًا (لا يخرج الملف ٢٠ صفحة عند الطباعة)
+    ws.pageSetup = {
+      paperSize: 9,
+      orientation: 'landscape',
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      printTitlesRow: '1:6',
+    }
 
     // صف 1: شريط العنوان
     ws.mergeCells(1, 1, 1, lastCol)
@@ -164,11 +197,16 @@ export async function GET(req: Request) {
       { label: 'القطع', v: totals?.pieces },
       { label: 'نولون العملاء', v: totals?.freight },
       { label: 'نولون المقاولين', v: totals?.suppliers },
-      { label: 'هامش الربح', v: totals?.margin },
-      { label: 'الإجمالي النقلة', v: totals?.grand },
+      { label: 'إجمالي العميل', v: totals?.grand },
+      { label: 'إجمالي المقاول', v: totals?.contractorTotal },
+      { label: 'صافي الربح', v: totals?.tripMargin },
     ].filter((k) => k.v !== null && k.v !== undefined)
     kpis.forEach((k, i) => {
-      const cell = ws.getCell(4, Math.min(i + 1, lastCol))
+      // كل صندوق يُمدَّد على عمودين حتى يتسع للنص الكامل بلا قصّ أو تداخل
+      const c1 = i * 2 + 1
+      const c2 = Math.min(i * 2 + 2, lastCol)
+      if (c2 > c1 && c1 <= lastCol) ws.mergeCells(4, c1, 4, c2)
+      const cell = ws.getCell(4, Math.min(c1, lastCol))
       const isMoney = i >= 2
       const n = Number(k.v)
       cell.value = `${k.label}: ${n.toLocaleString('en-US', { maximumFractionDigits: 2 })}`
@@ -176,6 +214,12 @@ export async function GET(req: Request) {
       cell.fill = xfill(XL.FILL_HEAD)
       cell.border = XTHIN
       cell.alignment = XCENTER
+      // حدود الصندوق تغطي العمودين المدمجين كاملين
+      for (let c = c1; c <= c2 && c <= lastCol; c++) {
+        const b = ws.getCell(4, c)
+        b.border = XTHIN
+        b.fill = xfill(XL.FILL_HEAD)
+      }
     })
     ws.getRow(4).height = 22
 
@@ -187,13 +231,13 @@ export async function GET(req: Request) {
       cell.value = d.header
       cell.font = xfont({ bold: true, size: 11, color: { argb: XL.WHITE } })
       cell.fill = xfill(XL.SLATE_HEADER)
-      cell.alignment = XCENTER
+      cell.alignment = XHEAD
       cell.border = XTHIN
     })
-    headerRow.height = 26
+    headerRow.height = 30
 
     // ── صفوف البيانات ──
-    const marginColIdx = defs.findIndex((d) => d.header === 'هامش الربح') + 1
+    const netColIdx = defs.findIndex((d) => d.header === 'صافي الربح') + 1
     all.forEach((s, idx) => {
       const row = ws.getRow(headerRowIndex + 1 + idx)
       const alt = idx % 2 === 1
@@ -206,7 +250,7 @@ export async function GET(req: Request) {
           case 'money':
             cell.numFmt = MONEY_FMT
             cell.alignment = XCENTER
-            if (i + 1 === marginColIdx && Number(cell.value ?? 0) !== 0) {
+            if (i + 1 === netColIdx && Number(cell.value ?? 0) !== 0) {
               cell.font = xfont({ size: 10, bold: true, color: { argb: Number(cell.value) > 0 ? XL.GREEN : XL.RED } })
             }
             break
@@ -228,6 +272,7 @@ export async function GET(req: Request) {
           }
           default:
             cell.font = xfont({ size: 10, color: { argb: XL.DARK } })
+            cell.alignment = XRIGHT
         }
       })
     })
@@ -250,7 +295,9 @@ export async function GET(req: Request) {
       cell.value = Math.round((sums.get(i) ?? 0) * 100) / 100
       cell.numFmt = defs[i - 1].kind === 'money' ? MONEY_FMT : QTY_FMT
       cell.alignment = XCENTER
-      cell.font = xfont({ bold: true, size: 11, color: { argb: XL.DARK } })
+      // صافي الربح في صف الإجمالي — أحمر لو سالب / أخضر لو موجب (مثل بطاقات الصفحة)
+      const netSum = i === netColIdx ? Number(cell.value ?? 0) : null
+      cell.font = xfont({ bold: true, size: 11, color: { argb: netSum === null || netSum === 0 ? XL.DARK : netSum > 0 ? XL.GREEN : XL.RED } })
     }
     for (let i = 1; i <= lastCol; i++) {
       const cell = totalRow.getCell(i)
