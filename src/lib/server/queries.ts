@@ -75,20 +75,24 @@ export function enrichShipment(s: ShipmentRow, voucherLinks?: Map<string, { id: 
   const vh = voucherLinks?.get(s.id) ?? []
   const customerTotal = rowGrand(s)
   const contractorTotal = rowContractorTotal(s)
+  // نموذج الشحنة الجديد: المبالغ لـ عربة واحدة — الإجماليات = عدد العربيات × قيمة العربة.
+  // العلم perTruckPricing=true للشحنات المُنشأة بالنموذج الجديد. عدد العربيات يُخزَّن
+  // في truckCount (مستقل عن المقاسات)، وللشحنات القديمة بلا عدد يُعامَل كـ 1 (لا تغيير).
+  const perTruckCount = (s as any).perTruckPricing ? Math.max(1, Number((s as any).truckCount ?? 1) || 1) : 1
   const base: any = {
     ...s,
     customer: ref(s.customer),
     contractor: ref(s.contractor),
     branch: ref(s.branch),
     warehouse: ref(s.warehouse),
-    // هامش النولون فقط (نولون البيع − تكلفة المقاول) — مؤشر لوحة التحكم «صافي هامش النولون»
-    margin: round2(sell - cost),
-    // إجمالي النقلة للعميل (نولون + بنود العميل) — يحسبه الخادم ليطابق الجدول
-    grand: customerTotal,
-    // إجمالي تكلفة المقاول (نولون + بنود المقاول)
-    contractorTotal,
+    // هامش النولون فقط (نولون البيع − تكلفة المقاول) — يُضرب في عدد العربيات للنموذج الجديد
+    margin: round2((sell - cost) * perTruckCount),
+    // إجمالي النقلة للعميل (نولون + بنود العميل) — × عدد العربيات للنموذج الجديد
+    grand: round2(customerTotal * perTruckCount),
+    // إجمالي تكلفة المقاول (نولون + بنود المقاول) — × عدد العربيات للنموذج الجديد
+    contractorTotal: round2(contractorTotal * perTruckCount),
     // صافي مكسب النقلة كاملًا = إجمالي العميل − إجمالي المقاول
-    tripMargin: round2(customerTotal - contractorTotal),
+    tripMargin: round2((customerTotal - contractorTotal) * perTruckCount),
     statusHistory: history.length
       ? history
       : [{ status: s.status, notes: 'استيراد أولي', date: s.updatedAt ?? s.createdAt ?? null, userName: 'system' }],
@@ -172,27 +176,32 @@ export async function listShipments(q: URLSearchParams, user?: { permissions: st
   const sum = (f: (s: (typeof filteredRows)[number]) => number | null | undefined) =>
     round2(filteredRows.reduce((acc, s) => acc + (Number(f(s) ?? 0) || 0), 0))
   const countIn = (...keys: string[]) => filteredRows.filter((s) => keys.includes(s.status)).length
-  const freightSum = sum((s) => s.freightTotal ?? s.freightCost)
-  // بنود العميل (إيراد) + بنود المقاول (تكلفة) — تجميع منفصل للتسعير المزدوج
+  // معامل ضرب المبالغ لكل صف: النموذج الجديد (perTruckPricing) يضرب في عدد العربيات،
+  // والشحنات القديمة (أو بلا عدد محفوظ) تُعامَل كـ 1 — فتبقى قيمها المحفوظة كما هي.
+  const effCount = (s: (typeof filteredRows)[number]) => (s as any).perTruckPricing ? Math.max(1, Number((s as any).truckCount ?? 1) || 1) : 1
+  const msum = (f: (s: (typeof filteredRows)[number]) => number | null | undefined) =>
+    round2(filteredRows.reduce((acc, s) => acc + ((Number(f(s) ?? 0) || 0) * effCount(s)), 0))
+  const freightSum = msum((s) => s.freightTotal ?? s.freightCost)
+  // بنود العميل (إيراد) + بنود المقاول (تكلفة) — تجميع منفصل للتسعير المزدوج (مضروب في عدد العربيات)
   const customerExtrasSum = {
-    agingCustomer: sum((s) => s.agingCustomer),
-    overnightCustomer: sum((s) => s.overnightCustomer),
-    transferCustomer: sum((s) => s.transferCustomer),
-    dropCustomer: sum((s) => s.dropCustomer),
-    commissionCustomer: sum((s) => s.commissionCustomer),
+    agingCustomer: msum((s) => s.agingCustomer),
+    overnightCustomer: msum((s) => s.overnightCustomer),
+    transferCustomer: msum((s) => s.transferCustomer),
+    dropCustomer: msum((s) => s.dropCustomer),
+    commissionCustomer: msum((s) => s.commissionCustomer),
   }
   const customerExtrasTotal = round2(customerExtrasSum.agingCustomer + customerExtrasSum.overnightCustomer + customerExtrasSum.transferCustomer + customerExtrasSum.dropCustomer + customerExtrasSum.commissionCustomer)
   const extrasSum = {
-    aging: sum((s) => s.aging),
-    overnight: sum((s) => s.overnight),
-    transfer: sum((s) => s.transfer),
-    drop: sum((s) => s.drop),
-    commission: sum((s) => s.commission),
+    aging: msum((s) => s.aging),
+    overnight: msum((s) => s.overnight),
+    transfer: msum((s) => s.transfer),
+    drop: msum((s) => s.drop),
+    commission: msum((s) => s.commission),
   }
   const contractorExtrasTotal = round2(extrasSum.aging + extrasSum.overnight + extrasSum.transfer + extrasSum.drop + extrasSum.commission)
-  // إجمالي العميل = نولون العميل + بنود العميل | إجمالي المقاول = نولون المقاول + بنود المقاول
+  // إجمالي العميل = نولون العميل + بنود العميل | إجمالي المقاول = نولون المقاول + بنود المقاول (مضروب)
   const grandSum = round2(freightSum + customerExtrasTotal)
-  const suppliersSum = sum((s) => s.totalSuppliers)
+  const suppliersSum = msum((s) => s.totalSuppliers)
   const contractorGrandSum = round2(suppliersSum + contractorExtrasTotal)
   const totals: Record<string, any> = {
     shipments: filteredRows.length,

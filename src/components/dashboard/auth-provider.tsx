@@ -200,7 +200,8 @@ export function useShipmentCols(): ShipmentColsVisibility {
     (v.customer ? 1 : 0) +
     (v.destination ? 1 : 0) +
     (v.pieces ? 1 : 0) +
-    (v.loadType ? 1 : 0) +
+    // loadType + نوع الشاحنة + عدد العربيات (العمودان الجديدان يظهران مع أدوات التحميل)
+    (v.loadType ? 3 : 0) +
     (v.contractor ? 1 : 0) +
     (v.date ? 1 : 0) +
     (v.status ? 1 : 0) +

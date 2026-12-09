@@ -32,14 +32,19 @@ const money = (v: unknown): number | null => {
 }
 /** تقريب لعشرينات — نفس دقة حسابات الخادم (round2) */
 const r2 = (n: number) => Math.round(n * 100) / 100
+// معامل ضرب المبالغ لكل صف — النموذج الجديد (perTruckPricing) يضرب في عدد العربيات،
+// والشحنات القديمة تُعامَل كـ 1 فتبقى قيمها المحفوظة كما هي (نفس منطق queries.ts)
+const effCount = (s: any) => (s as any).perTruckPricing ? Math.max(1, Number((s as any).truckCount ?? 1) || 1) : 1
+// قيمة واحدة لـ عربة واحدة (للعرض كنولون/بند لكل عربة) — يستخدمها أعمدة النولون والبنود
+const perTruck = (v: unknown) => (Number(v ?? 0) || 0)
 // ── التسعير المزدوج — نفس معادلات صفحة الشحنات (queries.ts: rowGrand/rowContractorTotal) ──
-// بنود العميل (إيراد) = تعتيق + مبيت + تحويلة + دروب + عمولة (حقول *Customer)
+// بنود العميل (إيراد) = تعتيق + مبيت + تحويلة + دروب + عمولة (حقول *Customer) — لـ عربة واحدة
 const custItemsSum = (s: any) => r2((Number(s.agingCustomer ?? 0) || 0) + (Number(s.overnightCustomer ?? 0) || 0) + (Number(s.transferCustomer ?? 0) || 0) + (Number(s.dropCustomer ?? 0) || 0) + (Number(s.commissionCustomer ?? 0) || 0))
-// بنود المقاول (تكلفة) = تعتيق + مبيت + تحويلة + دروب + عمولة (الحقول القديمة)
+// بنود المقاول (تكلفة) = تعتيق + مبيت + تحويلة + دروب + عمولة (الحقول القديمة) — لـ عربة واحدة
 const conItemsSum = (s: any) => r2((Number(s.aging ?? 0) || 0) + (Number(s.overnight ?? 0) || 0) + (Number(s.transfer ?? 0) || 0) + (Number(s.drop ?? 0) || 0) + (Number(s.commission ?? 0) || 0))
-// إجمالي العميل = نولون العميل + بنود العميل | إجمالي المقاول = نولون المقاول + بنود المقاول
-const custTotalOf = (s: any) => r2((Number(s.freightTotal ?? s.freightCost ?? 0) || 0) + custItemsSum(s))
-const conTotalOf = (s: any) => r2((Number(s.totalSuppliers ?? s.freightCost ?? 0) || 0) + conItemsSum(s))
+// الإجماليات المضروبة = عدد العربيات × قيمة العربة (نفس إجمالي صفحة الشحنات)
+const custTotalOf = (s: any) => r2((Number(s.freightTotal ?? s.freightCost ?? 0) || 0) * effCount(s) + custItemsSum(s) * effCount(s))
+const conTotalOf = (s: any) => r2((Number(s.totalSuppliers ?? s.freightCost ?? 0) || 0) * effCount(s) + conItemsSum(s) * effCount(s))
 
 export async function GET(req: Request) {
   try {
@@ -108,21 +113,21 @@ export async function GET(req: Request) {
     C('الحالة', 22, 'status', col.status, (s) => shipmentStatusLabel(s.status))
     // ── التسعير المزدوج — نفس أعمدة صفحة الشحنات: نولون العميل + بنود العميل (كل بند منفصل + إجمالي) + إجمالي العميل،
     //    ثم نولون المقاول + بنود المقاول (كل بند منفصل + إجمالي) + إجمالي المقاول، وعمود صافي الربح واحد = إجمالي العميل − إجمالي المقاول ──
-    C('نولون العميل', 13, 'money', vis.freight, (s) => money(s.freightTotal ?? s.freightCost))
-    C('تعتيق العميل', 12, 'money', vis.canPrices, (s) => money(s.agingCustomer))
-    C('مبيت العميل', 12, 'money', vis.canPrices, (s) => money(s.overnightCustomer))
-    C('تحويلة العميل', 12, 'money', vis.canPrices, (s) => money(s.transferCustomer))
-    C('دروب العميل', 12, 'money', vis.canPrices, (s) => money(s.dropCustomer))
-    C('عمولة العميل', 12, 'money', vis.canPrices, (s) => money(s.commissionCustomer))
-    C('بنود العميل (إجمالي)', 14, 'money', vis.canPrices, (s) => money(custItemsSum(s)))
+    C('نولون العميل', 13, 'money', vis.freight, (s) => money(perTruck(s.freightTotal ?? s.freightCost) * effCount(s)))
+    C('تعتيق العميل', 12, 'money', vis.canPrices, (s) => money(perTruck(s.agingCustomer) * effCount(s)))
+    C('مبيت العميل', 12, 'money', vis.canPrices, (s) => money(perTruck(s.overnightCustomer) * effCount(s)))
+    C('تحويلة العميل', 12, 'money', vis.canPrices, (s) => money(perTruck(s.transferCustomer) * effCount(s)))
+    C('دروب العميل', 12, 'money', vis.canPrices, (s) => money(perTruck(s.dropCustomer) * effCount(s)))
+    C('عمولة العميل', 12, 'money', vis.canPrices, (s) => money(perTruck(s.commissionCustomer) * effCount(s)))
+    C('بنود العميل (إجمالي)', 14, 'money', vis.canPrices, (s) => money(custItemsSum(s) * effCount(s)))
     C('إجمالي العميل', 14, 'money', vis.grand, (s) => money(s.grand ?? custTotalOf(s)))
-    C('نولون المقاول', 13, 'money', vis.suppliers, (s) => money(s.totalSuppliers))
-    C('تعتيق المقاول', 12, 'money', vis.aging, (s) => money(s.aging))
-    C('مبيت المقاول', 12, 'money', vis.overnight, (s) => money(s.overnight))
-    C('تحويلة المقاول', 12, 'money', vis.transfer, (s) => money(s.transfer))
-    C('دروب المقاول', 12, 'money', vis.drop, (s) => money(s.drop))
-    C('عمولة المقاول', 12, 'money', vis.canPrices, (s) => money(s.commission))
-    C('بنود المقاول (إجمالي)', 14, 'money', vis.suppliers, (s) => money(conItemsSum(s)))
+    C('نولون المقاول', 13, 'money', vis.suppliers, (s) => money(perTruck(s.totalSuppliers) * effCount(s)))
+    C('تعتيق المقاول', 12, 'money', vis.aging, (s) => money(perTruck(s.aging) * effCount(s)))
+    C('مبيت المقاول', 12, 'money', vis.overnight, (s) => money(perTruck(s.overnight) * effCount(s)))
+    C('تحويلة المقاول', 12, 'money', vis.transfer, (s) => money(perTruck(s.transfer) * effCount(s)))
+    C('دروب المقاول', 12, 'money', vis.drop, (s) => money(perTruck(s.drop) * effCount(s)))
+    C('عمولة المقاول', 12, 'money', vis.canPrices, (s) => money(perTruck(s.commission) * effCount(s)))
+    C('بنود المقاول (إجمالي)', 14, 'money', vis.suppliers, (s) => money(conItemsSum(s) * effCount(s)))
     C('إجمالي المقاول', 14, 'money', vis.suppliers, (s) => money(s.contractorTotal ?? conTotalOf(s)))
     // صافي الربح = إجمالي العميل − إجمالي المقاول (شامل كل البنود والعمولة) — سالب أحمر
     C('صافي الربح', 13, 'money', vis.margin, (s) => money(s.tripMargin ?? r2(custTotalOf(s) - conTotalOf(s))))

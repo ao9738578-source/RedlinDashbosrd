@@ -245,6 +245,25 @@ function shipmentTruckBreakdown(s: any, types: TruckTypeInfo[]): string | null {
   return null
 }
 
+// اسم نوع الشاحنة لعمود الجدول — أول صف من JSON المخزن (الاسم الحي أو المخزن احتياطًا)،
+// وللشحنات القديمة بلا JSON يُشتق من أعمدة المقاسات (ton15/ton3/m6) كما هي تمامًا
+function shipmentTruckTypeName(s: any, types: TruckTypeInfo[]): string {
+  if (s?.truckRows) {
+    try {
+      const parsed = JSON.parse(String(s.truckRows))
+      if (Array.isArray(parsed) && parsed.length) {
+        const byId = truckTypesById(types)
+        const first = parsed[0]
+        return byId.get(String(first?.typeId))?.name ?? String(first?.name ?? '')
+      }
+    } catch { /* تجاهل */ }
+  }
+  if (Number(s?.ton15 ?? 0) > 0) return 'شاحنة 1.5 طن'
+  if (Number(s?.ton3 ?? 0) > 0) return 'شاحنة 3 طن'
+  if (Number(s?.m6 ?? 0) > 0) return 'شاحنة 6 متر'
+  return ''
+}
+
 // =========================================================================
 // إدارة أنواع الشاحنات — إضافة (الاسم فقط) / تغيير الاسم / الحذف / الإخفاء.
 // القاعدة: النوع المستخدم في شحنات محفوظة لا يُحذف — تظهر رسالة واضحة مع عدد
@@ -553,11 +572,101 @@ function TruckRowsSection({ rows, onChange, types, typesReady, onManage, canMana
   )
 }
 
+// =========================================================================
+// قسم الشاحنة الواحدة — نموذج الشحنة الجديد: نوع شاحنة واحد + عدد عربيات.
+// النوع من إدارة أنواع الشاحنات (القائمة نفسها)، والعدد يدوي (افتراضي 1، أدنى 1).
+// عدد الشاحنات المعروض = عدد العربيات نفسه (تلقائي). المبالغ تُسجَّل لـ عربة واحدة
+// والإجماليات تُحسب = عدد العربيات × قيمة العربة (يظهر في صندوق الإجماليات بالأسفل).
+// =========================================================================
+function SingleTruckSection({ typeId, count, onTypeChange, onCountChange, types, typesReady, onManage, canManage }: {
+  typeId: string
+  count: string
+  onTypeChange: (id: string, name: string) => void
+  onCountChange: (count: string) => void
+  types: TruckTypeInfo[]
+  typesReady: boolean
+  onManage: () => void
+  canManage: boolean
+}) {
+  // خيارات الاختيار: الأنواع النشطة + النوع المختار حاليًا (يبقى ظاهرًا لو صار مخفيًا)
+  const options = types.filter((t) => t.active || t.id === typeId)
+  const n = Math.max(1, Number(count) || 1)
+  return (
+    <div className="sm:col-span-2">
+      <div className="rounded-lg border border-muted-foreground/30 bg-muted/30 p-4 space-y-3">
+        <div className="flex items-center justify-between flex-wrap gap-2">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+            <Truck className="size-4" />
+            الشاحنة
+          </div>
+          {canManage && (
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="h-11 w-11 min-h-[44px]"
+              title="إدارة أنواع الشاحنات"
+              aria-label="إدارة أنواع الشاحنات"
+              onClick={onManage}
+            >
+              <Settings2 className="size-4" />
+            </Button>
+          )}
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <label className="text-xs font-medium block">نوع الشاحنة</label>
+            <Select
+              value={typeId}
+              onValueChange={(val) => {
+                const t = types.find((x) => x.id === val)
+                onTypeChange(val, t?.name ?? '')
+              }}
+            >
+              <SelectTrigger className="h-11 min-h-[44px] w-full text-sm rounded-[8px]">
+                <SelectValue placeholder={typesReady ? 'اختر نوع الشاحنة...' : 'جاري التحميل...'} />
+              </SelectTrigger>
+              <SelectContent>
+                {options.map((t) => (
+                  <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>
+                ))}
+                {/* نوع مختار لم يعد في القائمة — يظهر كما هو */}
+                {typeId && !options.some((t) => t.id === typeId) && (
+                  <SelectItem value={typeId}>{types.find((t) => t.id === typeId)?.name ?? 'نوع غير متوفر'}</SelectItem>
+                )}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <label className="text-xs font-medium block">عدد العربيات</label>
+            <Input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              step={1}
+              placeholder="1"
+              value={count}
+              onChange={(e) => onCountChange(e.target.value)}
+              className="tnum h-11 min-h-[44px] w-full text-sm rounded-[8px]"
+            />
+          </div>
+        </div>
+        <div className="flex items-center justify-between pt-2 border-t border-muted-foreground/20 text-xs">
+          <span className="text-muted-foreground">عدد الشاحنات — إجمالي تلقائي</span>
+          <b className="tnum num-ltr text-foreground">{fmtNum(n)} شاحنة</b>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function ShipmentsModule() {
   const { toast } = useToast()
   const { has } = useAuth()
   // رؤية مستقلة لكل عمود في جدول الشحنات — يتحكم فيها المدير من شاشة الصلاحيات
   const cols = useShipmentCols()
+  // أنواع الشاحنات — تُقرأ حيًّا لعمود «نوع الشاحنة» في الجدول (الاسم الحي من القائمة)
+  const { types: listTruckTypes } = useTruckTypes()
   const { confirm: confirmDialog } = useConfirm()
   // Dynamic shipment status options from the lookup table
   const { items: statusItems } = useLookup('shipment_status')
@@ -1053,6 +1162,18 @@ export function ShipmentsModule() {
                       <Badge variant="outline" className={cn('font-bold', sizeTone)}>{size}</Badge>
                     </div>
                   )}
+                  {cols.loadType && (
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-muted-foreground/70">نوع الشاحنة</div>
+                      <div className="text-xs font-medium truncate-1">{shipmentTruckTypeName(s, listTruckTypes) || '-'}</div>
+                    </div>
+                  )}
+                  {cols.loadType && (
+                    <div className="min-w-0">
+                      <div className="text-[10px] text-muted-foreground/70">عدد العربيات</div>
+                      <div className="text-xs font-medium tnum num-ltr">{fmtNum(s.truckCount ?? 1)}</div>
+                    </div>
+                  )}
                   {cols.contractor && (
                     <div className="min-w-0">
                       <div className="text-[10px] text-muted-foreground/70">المقاول</div>
@@ -1198,6 +1319,8 @@ export function ShipmentsModule() {
                 {cols.destination && <th scope="col" className="font-medium px-4 py-3 w-36">الجهة</th>}
                 {cols.pieces && <th scope="col" className="font-medium px-4 py-3 text-center w-20" title="كام قطعة">القطع</th>}
                 {cols.loadType && <th scope="col" className="font-medium px-4 py-3 text-center w-24" title="أدوات التحميل / نوع الحمولة">أدوات التحميل</th>}
+                {cols.loadType && <th scope="col" className="font-medium px-4 py-3 text-center w-28" title="نوع الشاحنة">نوع الشاحنة</th>}
+                {cols.loadType && <th scope="col" className="font-medium px-4 py-3 text-center w-20" title="عدد العربيات">عدد العربيات</th>}
                 {cols.contractor && <th scope="col" className="font-medium px-4 py-3 w-28">المقاول</th>}
                 {cols.date && <th scope="col" className="font-medium px-4 py-3 text-center w-28">التاريخ</th>}
                 {cols.status && <th scope="col" className="font-medium px-4 py-3 text-center w-32">الحالة</th>}
@@ -1291,6 +1414,19 @@ export function ShipmentsModule() {
                       {cols.loadType && (
                         <td className="px-4 py-3 align-middle text-center whitespace-nowrap cursor-pointer" onClick={() => setSelected(s.id)} title="أدوات التحميل">
                           <Badge variant="outline" className={cn('font-bold', sizeTone)}>{size}</Badge>
+                        </td>
+                      )}
+                      {/* نوع الشاحنة — أول صف من truckRows المخزن (الاسم الحي أو المخزن احتياطًا)،
+                          وللشحنات القديمة من أعمدة المقاسات. عد للقيمة المحفوظة كما هي تمامًا */}
+                      {cols.loadType && (
+                        <td className="px-4 py-3 align-middle text-center whitespace-nowrap cursor-pointer" onClick={() => setSelected(s.id)} title="نوع الشاحنة">
+                          <span className="text-xs font-medium">{shipmentTruckTypeName(s, listTruckTypes) || '-'}</span>
+                        </td>
+                      )}
+                      {/* عدد العربيات — القيمة المحفوظة، أو 1 للشحنات القديمة بلا عدد (متوافق) */}
+                      {cols.loadType && (
+                        <td className="px-4 py-3 align-middle text-center tnum whitespace-nowrap cursor-pointer" onClick={() => setSelected(s.id)} title="عدد العربيات">
+                          <span className="num-ltr">{fmtNum(s.truckCount ?? 1)}</span>
                         </td>
                       )}
                       {cols.contractor && (
@@ -1652,15 +1788,29 @@ function ShipmentCreateDialog({ open, onOpenChange, onCreated, onViewExisting }:
     }
   }, [open])
 
-  // الصف الافتراضي (أول نوع متاح من قاعدة البيانات) بعد تحميل القائمة
+  // الصف الافتراضي للنموذج الجديد: نوع واحد (أول نوع متاح) + عدد عربيات = 1
   React.useEffect(() => {
     if (!open || truckRowsInitRef.current || !truckTypesReady) return
-    setTruckRows(defaultTruckRows(truckTypes))
+    const t = firstFreeTruckType([], truckTypes)
+    setTruckRows(t ? [{ typeId: t.id, count: '1', name: t.name }] : [])
+    // زامن الحقول المخزنة فورًا (truckCount=1 + truckRows JSON + الأعمدة القديمة)
+    if (t) setV((prev: any) => ({ ...prev, ...truckRowsToFields([{ typeId: t.id, count: '1', name: t.name }], truckTypes) }))
     truckRowsInitRef.current = true
   }, [open, truckTypesReady, truckTypes])
 
-  // تحديث صفوف الشاحنات + مزامنة فورية إلى الحقول المخزنة — حفظ متوافق مع الشحنات القديمة
-  const updateTruckRows = (next: TruckRow[]) => {
+  // تغيير نوع الشاحنة الواحد — يبني صفًا واحدًا ويزامن الحقول المخزنة
+  const onSingleTruckType = (id: string, name: string) => {
+    const next: TruckRow[] = [{ typeId: id, count: String(Math.max(1, Number(truckRows[0]?.count) || 1)), name }]
+    setTruckRows(next)
+    setV((prev: any) => ({ ...prev, ...truckRowsToFields(next, truckTypes) }))
+  }
+  // تغيير عدد العربيات — يحدّث الصف الواحد ويزامن truckCount + truckRows
+  const onSingleTruckCount = (count: string) => {
+    const c = String(count)
+    const row = truckRows[0]
+    const typeId = row?.typeId ?? (firstFreeTruckType([], truckTypes)?.id ?? '')
+    const name = row?.name ?? (truckTypes.find((t) => t.id === typeId)?.name ?? '')
+    const next: TruckRow[] = typeId ? [{ typeId, count: c, name }] : []
     setTruckRows(next)
     setV((prev: any) => ({ ...prev, ...truckRowsToFields(next, truckTypes) }))
   }
@@ -1700,8 +1850,9 @@ function ShipmentCreateDialog({ open, onOpenChange, onCreated, onViewExisting }:
       if (!v.contractorId) { setErr('اختيار المقاول مطلوب — عيّن مقاول النقل قبل حفظ الشحنة'); setLoading(false); return }
       const neg = firstNegativeError(v)
       if (neg) { setErr(neg); setLoading(false); return }
-      // الحالة تُفرض دائمًا من الخادم (جديدة) — ونمرر الحقول المالية الكاملة
-      await apiPost('/api/shipments', { ...v })
+      // الحالة تُفرض دائمًا من الخادم (جديدة) — ونمرر الحقول المالية الكاملة + علم النموذج الجديد
+      // (perTruckPricing=true) حتى تُحسب الإجماليات = عدد العربيات × قيمة العربة على الخادم
+      await apiPost('/api/shipments', { ...v, perTruckPricing: true })
       onOpenChange(false); onCreated()
     } catch (e: any) {
       setErr(e.message)
@@ -1964,31 +2115,44 @@ function ShipmentCreateDialog({ open, onOpenChange, onCreated, onViewExisting }:
                     ) : null
                   })()}
                 </div>
-                {/* ملخص الإجماليات والربح النهائي — إجمالي العميل − إجمالي المقاول */}
+                {/* ملخص الإجماليات والربح النهائي — النموذج الجديد: قيمة العربة × عدد العربيات = الإجمالي */}
                 {(() => {
+                  const count = Math.max(1, Number(v.truckCount ?? truckRows[0]?.count ?? 1) || 1)
                   const freight = Number(v.freightTotal ?? 0) || 0
                   const cost = Number(v.totalSuppliers ?? 0) || 0
                   const custItems = Number(v.agingCustomer ?? 0) + Number(v.overnightCustomer ?? 0) + Number(v.transferCustomer ?? 0) + Number(v.dropCustomer ?? 0) + Number(v.commissionCustomer ?? 0)
                   const conItems = Number(v.aging ?? 0) + Number(v.overnight ?? 0) + Number(v.transfer ?? 0) + Number(v.drop ?? 0) + Number(v.commission ?? 0)
-                  const custTotal = freight + custItems
-                  const conTotal = cost + conItems
+                  const perTruckCust = Math.round((freight + custItems) * 100) / 100
+                  const perTruckCon = Math.round((cost + conItems) * 100) / 100
+                  const custTotal = Math.round(perTruckCust * count * 100) / 100
+                  const conTotal = Math.round(perTruckCon * count * 100) / 100
                   if (!custTotal && !conTotal) return null
                   const profit = Math.round((custTotal - conTotal) * 100) / 100
+                  // عرض الحسبة بجوار الإجمالي: «قيمة العربة × العدد = الإجمالي»
+                  const perTruckHint = (perTruck: number) => (count > 1 && perTruck > 0 ? `${fmtNum(perTruck)} × ${fmtNum(count)}` : '')
                   return (
-                    <div className="grid grid-cols-3 gap-2 rounded-lg border border-primary/30 bg-card p-2.5">
-                      <div>
-                        <div className="text-[10px] text-muted-foreground">إجمالي العميل</div>
-                        <div className="text-sm font-bold tnum num-ltr text-primary">{fmtNum(custTotal)} ج.م</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-muted-foreground">إجمالي المقاول</div>
-                        <div className="text-sm font-bold tnum num-ltr text-foreground">{fmtNum(conTotal)} ج.م</div>
-                      </div>
-                      <div>
-                        <div className="text-[10px] text-muted-foreground">صافي الربح</div>
-                        <div className={cn('text-sm font-bold tnum num-ltr', profit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400')}>
-                          {profit < 0 ? '−' : ''}{fmtNum(Math.abs(profit))} ج.م
+                    <div className="rounded-lg border border-primary/30 bg-card p-2.5 space-y-2">
+                      <div className="grid grid-cols-3 gap-2">
+                        <div>
+                          <div className="text-[10px] text-muted-foreground">إجمالي العميل</div>
+                          <div className="text-sm font-bold tnum num-ltr text-primary">{fmtNum(custTotal)} ج.م</div>
+                          {perTruckHint(perTruckCust) && <div className="text-[10px] text-muted-foreground tnum num-ltr">{perTruckHint(perTruckCust)}</div>}
                         </div>
+                        <div>
+                          <div className="text-[10px] text-muted-foreground">إجمالي المقاول</div>
+                          <div className="text-sm font-bold tnum num-ltr text-foreground">{fmtNum(conTotal)} ج.م</div>
+                          {perTruckHint(perTruckCon) && <div className="text-[10px] text-muted-foreground tnum num-ltr">{perTruckHint(perTruckCon)}</div>}
+                        </div>
+                        <div>
+                          <div className="text-[10px] text-muted-foreground">صافي الربح</div>
+                          <div className={cn('text-sm font-bold tnum num-ltr', profit >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400')}>
+                            {profit < 0 ? '−' : ''}{fmtNum(Math.abs(profit))} ج.م
+                          </div>
+                          {count > 1 && <div className="text-[10px] text-muted-foreground">للعربة × {fmtNum(count)}</div>}
+                        </div>
+                      </div>
+                      <div className="text-[10px] text-muted-foreground border-t border-primary/15 pt-1.5">
+                        المبالغ بالأعلى لـ عربة واحدة — الإجماليات = عدد العربيات ({fmtNum(count)}) × قيمة العربة
                       </div>
                     </div>
                   )
@@ -2000,11 +2164,13 @@ function ShipmentCreateDialog({ open, onOpenChange, onCreated, onViewExisting }:
             <label className="text-xs font-medium">عدد القطع</label>
             <Input type="number" value={v.policyQty} onChange={(e) => setV({ ...v, policyQty: e.target.value })} placeholder="0" />
           </div>
-          {/* قسم الشاحنات الديناميكي — الأنواع من قاعدة البيانات (إدارة الأنواع من زر الترس)،
-              وتُحفظ JSON في الشحنة + الأعمدة القديمة للأنواع الأصلية */}
-          <TruckRowsSection
-            rows={truckRows}
-            onChange={updateTruckRows}
+          {/* قسم الشاحنة الواحدة — النموذج الجديد: نوع واحد + عدد عربيات. المبالغ لـ عربة
+              واحدة والإجماليات = عدد العربيات × قيمة العربة (تُحفظ perTruckPricing=true) */}
+          <SingleTruckSection
+            typeId={truckRows[0]?.typeId ?? ''}
+            count={truckRows[0]?.count ?? '1'}
+            onTypeChange={onSingleTruckType}
+            onCountChange={onSingleTruckCount}
             types={truckTypes}
             typesReady={truckTypesReady}
             onManage={() => setManageTypesOpen(true)}

@@ -96,6 +96,9 @@ export async function POST(req: Request) {
       if (b.recipientName != null) { data.recipientName = String(b.recipientName); data.shipToParty = data.shipToParty ?? String(b.recipientName) }
       for (const k of NUMERIC_FIELDS) if (b[k] !== undefined && b[k] !== null && b[k] !== '') data[k] = num(b[k]) ?? 0
       for (const k of FK_FIELDS) if (b[k]) data[k] = b[k]
+      // نموذج الشحنة الجديد: علم «تسعير بالعربة» — المبالغ لـ عربة واحدة والإجماليات = عدد العربيات × قيمة العربة.
+      // يُضبط فقط للشحنات المُنشأة بالنموذج الجديد؛ الشحنات القديمة تبقى false (افتراضي).
+      if (b.perTruckPricing !== undefined) data.perTruckPricing = Boolean(b.perTruckPricing)
       // صفوف الشاحنات (نوع + عدد) — تُحوَّل لقيم الأعمدة: الأنواع الأصلية تُملأ في
       // أعمدتها القديمة (ton15/ton3/m6) لتبقى التقارير القديمة تعمل، وكل الصفوف
       // تُخزَّن JSON في truckRows فتعمل الأنواع الجديدة دون تعديل المخطط
