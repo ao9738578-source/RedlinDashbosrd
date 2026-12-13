@@ -118,8 +118,17 @@ export async function POST(req: Request) {
         },
       })
       // مزامنة بنود النقلة الإضافية (تعتيق/مبيت/تحويلة/دروب) مع البنود الإضافية والقيود —
-      // المبالغ المسجلة على الشحنة تدخل مستحقات المقاول عبر دورة الاعتماد الرسمية
-      const extras = extractExtras(data)
+      // المبالغ المسجلة على الشحنة تدخل مستحقات المقاول عبر دورة الاعتماد الرسمية.
+      // نموذج الشحنة الجديد: الحقول المخزنة لـ عربة واحدة — بند المقاول المُرحّل = المبلغ × عدد العربيات
+      // (حتى يتساوى القيد مع الإجماليات المضروبة للشحنة)
+      const createQty = data.perTruckPricing ? Math.max(1, Number(data.truckCount ?? 1) || 1) : 1
+      const rawExtras = extractExtras(data)
+      const extras = {
+        aging: round2(rawExtras.aging * createQty),
+        overnight: round2(rawExtras.overnight * createQty),
+        transfer: round2(rawExtras.transfer * createQty),
+        drop: round2(rawExtras.drop * createQty),
+      }
       let extrasSynced: string[] = []
       if (Object.values(extras).some((v) => v > 0)) {
         const sync = await syncShipmentExtras(tx, {

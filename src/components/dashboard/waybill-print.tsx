@@ -114,7 +114,15 @@ function waybillTruckRows(s: any): WaybillTruckRow[] {
         const rows = parsed
           .map((r: any) => ({ name: String(r?.name ?? '').trim(), count: Number(r?.count) || 0 }))
           .filter((r: WaybillTruckRow) => r.name && r.count > 0)
-        if (rows.length) return rows
+        if (rows.length) {
+          // A1 — الكمية المحفوظة هي المرجع: نقلة نوع واحد تُعرض بكميتها المحفوظة
+          // (كان JSON الستال يظهر «جامبو ×2» لشحنة محفوظة بكمية 1)
+          if (rows.length === 1) {
+            const savedQty = Number(s?.truckCount)
+            if (Number.isFinite(savedQty) && savedQty > 0) rows[0] = { ...rows[0], count: savedQty }
+          }
+          return rows
+        }
       }
     } catch { /* JSON غير صالح — اقرأ من الأعمدة القديمة */ }
   }
@@ -143,7 +151,12 @@ function WaybillContent({ shipment }: { shipment: any }) {
   const customerName = shipment.customer?.name || shipment.recipientName || '-'
   const contractorName = shipment.contractor?.name || '-'
   const size = shipment.loadType === '1.5TON' ? '1.5 طن' : shipment.loadType === '3TON' ? '3 طن' : shipment.loadType === '6M' ? '6 متر' : shipment.loadType ?? '-'
-  const codAmount = Number(shipment.freightTotal ?? 0)
+  // نموذج الشحنة الجديد: كل مبالغ البوليصة لـ عربة واحدة — الإجماليات = القيمة × عدد العربيات،
+  // والحسبة تظهر بجوار كل إجمالي («1,100 × 2 = 2,200») — لا إجمالي صامت
+  const wQty = shipment.perTruckPricing ? Math.max(1, Number(shipment.truckCount ?? 1) || 1) : 1
+  const mul = (x: number) => round2(x * wQty)
+  const qtyNote = (perTruck: number) => (wQty > 1 && perTruck > 0 ? ` (${fmtNum(perTruck)} × ${fmtNum(wQty)})` : '')
+  const codAmount = mul(Number(shipment.freightTotal ?? 0))
   // ------------------------------------------------------------------------
   // الملخص المالي بنفس إجماليات صفحة الشحنات (نفس صيغة الخادم):
   //   إجمالي العميل   = نولون العميل + بنود العميل (تعتيق/مبيت/تحويلة/دروب/عمولة)
@@ -151,24 +164,35 @@ function WaybillContent({ shipment }: { shipment: any }) {
   //   صافي ربح النقلة = إجمالي العميل − إجمالي المقاول (هامش واحد فقط — سالب أحمر)
   // ------------------------------------------------------------------------
   const n0 = (x: any) => (Number(x ?? 0) || 0)
-  const customerFreight = n0(shipment.freightTotal ?? shipment.freightCost)
-  const customerItems = [
+  // قيم العربة الواحدة (كما حُفظت) ثم الإجماليات المضروبة
+  const perTruckCustomerFreight = n0(shipment.freightTotal ?? shipment.freightCost)
+  const perTruckCustomerItems = [
     { label: 'تعتيق العميل', value: n0(shipment.agingCustomer) },
     { label: 'مبيت العميل', value: n0(shipment.overnightCustomer) },
     { label: 'تحويلة العميل', value: n0(shipment.transferCustomer) },
     { label: 'دروب العميل', value: n0(shipment.dropCustomer) },
     { label: 'عمولة العميل', value: n0(shipment.commissionCustomer) },
-  ].filter((x) => x.value !== 0)
-  const customerTotal = round2(customerFreight + customerItems.reduce((a, x) => a + x.value, 0))
-  const contractorFreight = n0(shipment.totalSuppliers ?? shipment.freightCost)
-  const contractorItems = [
+  ]
+  const perTruckCustomerSum = round2(perTruckCustomerFreight + perTruckCustomerItems.reduce((a, x) => a + x.value, 0))
+  const customerFreight = mul(perTruckCustomerFreight)
+  const customerItems = perTruckCustomerItems
+    .map((x) => ({ ...x, value: mul(x.value) }))
+    .filter((x) => x.value !== 0)
+  const customerTotal = mul(perTruckCustomerSum)
+  const perTruckContractorFreight = n0(shipment.totalSuppliers ?? shipment.freightCost)
+  const perTruckContractorItems = [
     { label: 'تعتيق المقاول', value: n0(shipment.aging) },
     { label: 'مبيت المقاول', value: n0(shipment.overnight) },
     { label: 'تحويلة المقاول', value: n0(shipment.transfer) },
     { label: 'دروب المقاول', value: n0(shipment.drop) },
     { label: 'عمولة المقاول', value: n0(shipment.commission) },
-  ].filter((x) => x.value !== 0)
-  const contractorTotal = round2(contractorFreight + contractorItems.reduce((a, x) => a + x.value, 0))
+  ]
+  const perTruckContractorSum = round2(perTruckContractorFreight + perTruckContractorItems.reduce((a, x) => a + x.value, 0))
+  const contractorFreight = mul(perTruckContractorFreight)
+  const contractorItems = perTruckContractorItems
+    .map((x) => ({ ...x, value: mul(x.value) }))
+    .filter((x) => x.value !== 0)
+  const contractorTotal = mul(perTruckContractorSum)
   const netProfit = round2(customerTotal - contractorTotal)
   // صفوف الشاحنات (نوع + عدد) وإجمالي عدد الشاحنات
   const trucks = waybillTruckRows(shipment)
@@ -335,7 +359,7 @@ function WaybillContent({ shipment }: { shipment: any }) {
             {/* —— جهة العميل: نولون العميل + بنود العميل (إيراد) —— */}
             <tr className="border-b border-slate-300">
               <td className="border border-slate-400 px-3 py-1.5 font-bold bg-slate-50">نولون العميل (الشحن)</td>
-              <td className="border border-slate-400 px-3 py-1.5 text-left font-mono tnum">{fmtNum(customerFreight)} ج.م</td>
+              <td className="border border-slate-400 px-3 py-1.5 text-left font-mono tnum">{fmtNum(customerFreight)} ج.م{qtyNote(n0(shipment.freightTotal ?? shipment.freightCost))}</td>
             </tr>
             {customerItems.map((it) => (
               <tr key={`c-${it.label}`} className="border-b border-slate-300">
@@ -345,7 +369,7 @@ function WaybillContent({ shipment }: { shipment: any }) {
             ))}
             <tr className="border-b border-slate-300 bg-slate-100">
               <td className="border border-slate-400 px-3 py-1.5 font-extrabold text-slate-900">إجمالي العميل (نولون + بنود)</td>
-              <td className="border border-slate-400 px-3 py-1.5 text-left font-mono tnum font-extrabold text-slate-900">{fmtNum(customerTotal)} ج.م</td>
+              <td className="border border-slate-400 px-3 py-1.5 text-left font-mono tnum font-extrabold text-slate-900">{fmtNum(customerTotal)} ج.م{qtyNote(perTruckCustomerSum)}</td>
             </tr>
             {/* —— جهة المقاول: نولون المقاول + بنود المقاول (تكلفة) —— */}
             <tr className="border-b border-slate-300">
@@ -360,7 +384,7 @@ function WaybillContent({ shipment }: { shipment: any }) {
             ))}
             <tr className="border-b border-slate-300">
               <td className="border border-slate-400 px-3 py-1.5 font-extrabold text-slate-900">إجمالي المقاول (نولون + بنود)</td>
-              <td className="border border-slate-400 px-3 py-1.5 text-left font-mono tnum font-extrabold">{fmtNum(contractorTotal)} ج.م</td>
+              <td className="border border-slate-400 px-3 py-1.5 text-left font-mono tnum font-extrabold">{fmtNum(contractorTotal)} ج.م{qtyNote(perTruckContractorSum)}</td>
             </tr>
             {/* صافي ربح النقلة — الهامش الوحيد = إجمالي العميل − إجمالي المقاول (سالب أحمر) */}
             <tr className="border-b-2 border-slate-700">
@@ -368,7 +392,7 @@ function WaybillContent({ shipment }: { shipment: any }) {
                 صافي ربح النقلة (إجمالي العميل − إجمالي المقاول)
               </td>
               <td className={cn('border border-slate-700 px-3 py-1.5 text-left font-mono tnum text-base font-extrabold num-ltr', netProfit < 0 ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700')}>
-                {fmtNum(netProfit)} ج.م
+                {fmtNum(netProfit)} ج.م{wQty > 1 && (perTruckCustomerSum > 0 || perTruckContractorSum > 0) ? ` (${fmtNum(round2(perTruckCustomerSum - perTruckContractorSum))} × ${fmtNum(wQty)})` : ''}
               </td>
             </tr>
             <tr className="border-b-2 border-slate-700 bg-amber-50">

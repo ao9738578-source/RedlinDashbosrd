@@ -61,13 +61,19 @@ function syncedWhere(shipmentId: string, type?: string) {
 }
 
 async function activeExtraCostJournal(tx: Tx, extraCostId: string) {
-  const je = await tx.journalEntry.findFirst({
+  // البند قد يحمل أكثر من قيد مرحّل (الأصل + قيد إعادة الإثبات بعد التصحيح) —
+  // الأصل المعكوس يبقى posted وreversalOfId=null (علم الإلغاء على قيد العكس نفسه)،
+  // لذا لا يكفي findFirst الأول — نفحص كل المرشحين ونعيد أول قيد غير معكوس فعليًا.
+  const candidates = await tx.journalEntry.findMany({
     where: { sourceType: EXTRA_COST_SOURCE, sourceId: extraCostId, status: 'posted', reversalOfId: null },
+    orderBy: { date: 'desc' },
     select: { id: true, entryNo: true },
   })
-  if (!je) return null
-  const reversed = await tx.journalEntry.findUnique({ where: { reversalOfId: je.id }, select: { id: true } })
-  return reversed ? null : je
+  for (const je of candidates) {
+    const reversed = await tx.journalEntry.findUnique({ where: { reversalOfId: je.id }, select: { id: true } })
+    if (!reversed) return je
+  }
+  return null
 }
 
 /** عكس قيد بند معتمد ثم حذفه (تصفير المبلغ / تغيير المقاول) */

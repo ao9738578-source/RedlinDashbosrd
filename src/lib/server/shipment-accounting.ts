@@ -36,6 +36,14 @@ interface ShipmentFinancials {
   dropCustomer?: number | null
   customer?: { id: string; name: string } | null
   contractor?: { id: string; name: string } | null
+  // نموذج الشحنة الجديد: المبالغ لـ عربة واحدة — كل سطر قيد = المبلغ × عدد العربيات
+  perTruckPricing?: boolean
+  truckCount?: number | null
+}
+
+/** معامل الضرب: النموذج الجديد (perTruckPricing) يضرب في عدد العربيات، القديم = 1 */
+function journalQty(shipment: ShipmentFinancials): number {
+  return shipment.perTruckPricing ? Math.max(1, Number(shipment.truckCount ?? 1) || 1) : 1
 }
 
 /**
@@ -67,14 +75,17 @@ export async function postShipmentDeliveryJournal(
   shipment: ShipmentFinancials,
   user: JUser,
 ): Promise<{ entryNo: string; id: string } | null> {
-  const freight = round2(Number(shipment.freightTotal ?? 0))
-  const cost = round2(Number(shipment.totalSuppliers ?? 0))
+  // نموذج الشحنة الجديد: كل مبالغ القيد = قيمة العربة × عدد العربيات
+  // (حتى يتساوى المدين والدائن مع الإجماليات المضروبة للشحنة)
+  const qty = journalQty(shipment)
+  const freight = round2(Number(shipment.freightTotal ?? 0) * qty)
+  const cost = round2(Number(shipment.totalSuppliers ?? 0) * qty)
   // بنود النقلة الإضافية للعميل (إيراد) — تعتيق/مبيت/تحويلة/دروب
   const extrasRev = round2(
-    Number(shipment.agingCustomer ?? 0) +
+    (Number(shipment.agingCustomer ?? 0) +
     Number(shipment.overnightCustomer ?? 0) +
     Number(shipment.transferCustomer ?? 0) +
-    Number(shipment.dropCustomer ?? 0),
+    Number(shipment.dropCustomer ?? 0)) * qty,
   )
   const customerTotal = round2(freight + extrasRev)
   if (customerTotal <= 0 && cost <= 0) return null
@@ -134,11 +145,13 @@ export async function postShipmentReturnReversal(
 ): Promise<{ entryNo: string; id: string } | null> {
   if (!(await hasDeliveryJournal(tx, shipment.id))) return null
 
-  const freight = round2(Number(shipment.freightTotal ?? 0))
+  // نموذج الشحنة الجديد: القيم لـ عربة واحدة — العكس الصافي = × عدد العربيات
+  const qty = journalQty(shipment)
+  const freight = round2(Number(shipment.freightTotal ?? 0) * qty)
   if (freight <= 0 || !shipment.customerId) return null
 
   // رسوم المرتجع حسب سياسة التسعير — الصافي المرتجع للعميل
-  const returnFee = round2(Math.min(Math.max(Number(shipment.returns ?? 0), 0), freight))
+  const returnFee = round2(Math.min(Math.max(Number(shipment.returns ?? 0) * qty, 0), freight))
   const net = round2(freight - returnFee)
   if (net <= 0) return null
 
@@ -177,7 +190,8 @@ export async function postShipmentCostOnlyJournal(
   shipment: ShipmentFinancials,
   user: JUser,
 ): Promise<{ entryNo: string; id: string } | null> {
-  const cost = round2(Number(shipment.totalSuppliers ?? 0))
+  // نموذج الشحنة الجديد: التكلفة المُرحّلة = قيمة العربة × عدد العربيات
+  const cost = round2(Number(shipment.totalSuppliers ?? 0) * journalQty(shipment))
   if (cost <= 0 || !shipment.contractorId) return null
 
   // منع الترحيل المزدوج: قيد مستحقات مستقل نشط موجود = لا شيء

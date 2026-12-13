@@ -48,15 +48,19 @@ export async function postExtraCostJournal(
     const existing = await tx.journalEntry.findUnique({ where: { id: ec.journalEntryId }, select: { entryNo: true } })
     throw new ApiError(409, `البند له قيد مرحّل بالفعل (${existing?.entryNo ?? '—'}) — لا يمكن الترحيل مرتين`)
   }
-  const dup = await tx.journalEntry.findFirst({
+  const dupCandidates = await tx.journalEntry.findMany({
     where: { sourceType: EXTRA_COST_SOURCE, sourceId: ec.id, status: 'posted', reversalOfId: null },
     select: { id: true, entryNo: true },
   })
-  if (dup) {
-    // القيد السابق المعكوس بقيد عكسي = أثره ألغي — يجوز إعادة الإثبات (تصحيح بعد الاعتماد)
-    const reversed = await tx.journalEntry.findUnique({ where: { reversalOfId: dup.id }, select: { id: true } })
-    if (!reversed) throw new ApiError(409, `يوجد قيد مرحّل بالفعل لهذا البند (${dup.entryNo})`)
+  // القيد السابق المعكوس بقيد عكسي = أثره ألغي — يجوز إعادة الإثبات (تصحيح بعد الاعتماد).
+  // نفس منطق activeExtraCostJournal: الأصل المعكوس يبقى posted وreversalOfId=null،
+  // لذا نفحص كل المرشحين ونمنع الترحيل فقط لو وُجد قيد غير معكوس فعليًا.
+  let activeDup: { id: string; entryNo: string } | null = null
+  for (const d of dupCandidates) {
+    const rev = await tx.journalEntry.findUnique({ where: { reversalOfId: d.id }, select: { id: true } })
+    if (!rev) { activeDup = d; break }
   }
+  if (activeDup) throw new ApiError(409, `يوجد قيد مرحّل بالفعل لهذا البند (${activeDup.entryNo})`)
 
   const amount = round2(Number(ec.amount))
   if (amount <= 0) throw new ApiError(400, 'مبلغ البند يجب أن يكون أكبر من صفر')

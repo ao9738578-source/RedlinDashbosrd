@@ -173,14 +173,16 @@ export async function listShipments(q: URLSearchParams, user?: { permissions: st
   const filteredRows = stoppedOnly ? withStopped.filter((s) => s._stopped) : withStopped
 
   // ── إجماليات جدول الصباح (الإجمالي النقلة) — على كل الصفوف المطابقة قبل الترقيم ──
+  // الصفوف التجريبية (isTest) تظهر في القائمة بشارة «تجريبية» لكنها مستبعدة من كل الإجماليات
+  const countableRows = filteredRows.filter((s) => !(s as any).isTest)
   const sum = (f: (s: (typeof filteredRows)[number]) => number | null | undefined) =>
-    round2(filteredRows.reduce((acc, s) => acc + (Number(f(s) ?? 0) || 0), 0))
-  const countIn = (...keys: string[]) => filteredRows.filter((s) => keys.includes(s.status)).length
+    round2(countableRows.reduce((acc, s) => acc + (Number(f(s) ?? 0) || 0), 0))
+  const countIn = (...keys: string[]) => countableRows.filter((s) => keys.includes(s.status)).length
   // معامل ضرب المبالغ لكل صف: النموذج الجديد (perTruckPricing) يضرب في عدد العربيات،
   // والشحنات القديمة (أو بلا عدد محفوظ) تُعامَل كـ 1 — فتبقى قيمها المحفوظة كما هي.
   const effCount = (s: (typeof filteredRows)[number]) => (s as any).perTruckPricing ? Math.max(1, Number((s as any).truckCount ?? 1) || 1) : 1
   const msum = (f: (s: (typeof filteredRows)[number]) => number | null | undefined) =>
-    round2(filteredRows.reduce((acc, s) => acc + ((Number(f(s) ?? 0) || 0) * effCount(s)), 0))
+    round2(countableRows.reduce((acc, s) => acc + ((Number(f(s) ?? 0) || 0) * effCount(s)), 0))
   const freightSum = msum((s) => s.freightTotal ?? s.freightCost)
   // بنود العميل (إيراد) + بنود المقاول (تكلفة) — تجميع منفصل للتسعير المزدوج (مضروب في عدد العربيات)
   const customerExtrasSum = {
@@ -204,12 +206,13 @@ export async function listShipments(q: URLSearchParams, user?: { permissions: st
   const suppliersSum = msum((s) => s.totalSuppliers)
   const contractorGrandSum = round2(suppliersSum + contractorExtrasTotal)
   const totals: Record<string, any> = {
-    shipments: filteredRows.length,
+    // عدد الشحنات للإجماليات — بدون الصفوف التجريبية (الترقيم يبقى شاملًا كل الصفوف)
+    shipments: countableRows.length,
     pieces: sum((s) => s.policyQty),
     // إحصاءات الصباح: محمّلة / مش محمّلة / متوقفة / مبيت / تعتيق / مؤجلة / مرتجعة / مُسلّمة
     notLoaded: countIn('new', 'preparing', 'received'),
     loaded: countIn('loaded', 'in_transit', 'arrived', 'assigned_courier', 'out_for_delivery'),
-    stopped: filteredRows.filter((s) => s._stopped).length,
+    stopped: countableRows.filter((s) => s._stopped).length,
     mabeit: countIn('mabeit'),
     taateeq: countIn('taateeq'),
     postponed: countIn('postponed'),
@@ -291,8 +294,8 @@ export async function listParties(q: URLSearchParams, user?: { permissions: stri
   const controlSign = new Map(controlAccounts.map((a) => [a.id, a.code === '1103' || a.code === '2104' ? 1 : -1]))
   const controlIds = controlAccounts.map((a) => a.id)
   const [asCustomer, asContractor, controlRows] = await Promise.all([
-    db.shipment.groupBy({ by: ['customerId'], where: { customerId: { in: ids } }, _count: { _all: true }, _sum: { freightTotal: true, totalSuppliers: true, customerPay: true } }),
-    db.shipment.groupBy({ by: ['contractorId'], where: { contractorId: { in: ids } }, _count: { _all: true }, _sum: { freightTotal: true, totalSuppliers: true, customerPay: true } }),
+    db.shipment.groupBy({ by: ['customerId'], where: { customerId: { in: ids }, isTest: false }, _count: { _all: true }, _sum: { freightTotal: true, totalSuppliers: true, customerPay: true } }),
+    db.shipment.groupBy({ by: ['contractorId'], where: { contractorId: { in: ids }, isTest: false }, _count: { _all: true }, _sum: { freightTotal: true, totalSuppliers: true, customerPay: true } }),
     // الرصيد الحيّ من دفتر الأستاذ الفعلي — سطور حسابات التحكم المرحّلة فقط
     db.journalLine.groupBy({ by: ['partyId', 'accountId'], where: { partyId: { in: ids }, entry: { status: 'posted' }, accountId: { in: controlIds } }, _sum: { debit: true, credit: true } }),
   ])
@@ -550,8 +553,9 @@ export async function report(type: string, q: URLSearchParams, user?: { permissi
 
   if (type === 'pending-returns') {
     // تقرير المرتجعات التي لم تُستلم بعد — مع المندوب، لا يكشف أسعارًا
+    // (الصفوف التجريبية مستبعدة من التقارير)
     const rows = await db.shipment.findMany({
-      where: { status: 'returned' },
+      where: { status: 'returned', isTest: false },
       include: {
         customer: { select: { id: true, name: true } },
         branch: { select: { id: true, name: true } },
@@ -629,7 +633,8 @@ export async function report(type: string, q: URLSearchParams, user?: { permissi
   }
 
   if (type === 'shipments' || type === 'freight-margin') {
-    const rows = await db.shipment.findMany({ where: dateWhere('date', from, to), include: SHIPMENT_INCLUDE, orderBy: { date: 'desc' } })
+    // الصفوف التجريبية (isTest) مستبعدة من التقارير كلها
+    const rows = await db.shipment.findMany({ where: { ...dateWhere('date', from, to), isTest: false }, include: SHIPMENT_INCLUDE, orderBy: { date: 'desc' } })
     // تقارير الأسعار محمية بـ prices.view قبل الوصول هنا — الرؤية كاملة
     const items = rows.map((s) => enrichShipment(s, undefined, SHIPMENT_VIS_FULL)).map((s: any) => {
       // هامش موحّد في كل النظام: نولون البيع − تكلفة المقاول
@@ -658,7 +663,8 @@ export async function report(type: string, q: URLSearchParams, user?: { permissi
     // معلومات الشحنات (سياق تشغيلي — مرشحة بالتاريخ عند التحديد)
     const shipRows = partyIds.length
       ? await db.shipment.findMany({
-          where: { contractorId: { in: partyIds }, ...(from || to ? dateWhere('date', from, to) : {}) },
+          // الصفوف التجريبية مستبعدة من التقرير
+          where: { contractorId: { in: partyIds }, isTest: false, ...(from || to ? dateWhere('date', from, to) : {}) },
           select: { contractorId: true, freightTotal: true, totalSuppliers: true },
         })
       : []
@@ -1013,16 +1019,16 @@ export async function dashboardStats(q: URLSearchParams | null, user?: { permiss
   const dateFilter = dateWhere('date', from, to)
   const [agg, statusGroup, dailyRows, contractorRows, destRows, codRows, pendingGroup] = await Promise.all([
     db.shipment.aggregate({
-      where: dateFilter,
+      where: { ...dateFilter, isTest: false },
       _count: { _all: true },
       _sum: { policyQty: true, freightTotal: true, customerPay: true, totalSuppliers: true, salePrice: true, aging: true, overnight: true, returns: true, transfer: true, other: true, drop: true, agingCustomer: true, overnightCustomer: true, transferCustomer: true, dropCustomer: true, commission: true, commissionCustomer: true, ton15: true, ton3: true, m6: true },
     }),
-    db.shipment.groupBy({ by: ['status'], where: dateFilter, _count: { _all: true } }),
-    db.shipment.findMany({ where: dateFilter, select: { date: true, freightTotal: true, totalSuppliers: true, customerPay: true }, orderBy: { date: 'asc' } }),
-    db.shipment.groupBy({ by: ['contractorId'], where: { contractorId: { not: null }, ...dateFilter }, _count: { _all: true }, _sum: { freightTotal: true, totalSuppliers: true } }),
-    db.shipment.groupBy({ by: ['destination'], where: { destination: { not: null }, ...dateFilter }, _count: { _all: true }, _sum: { freightTotal: true, totalSuppliers: true } }),
-    db.shipment.groupBy({ by: ['routeCode'], where: { routeCode: { not: null }, ...dateFilter }, _count: { _all: true }, _sum: { freightTotal: true } }),
-    db.shipment.groupBy({ by: ['collectionStatus'], where: dateFilter, _count: { _all: true } }),
+    db.shipment.groupBy({ by: ['status'], where: { ...dateFilter, isTest: false }, _count: { _all: true } }),
+    db.shipment.findMany({ where: { ...dateFilter, isTest: false }, select: { date: true, freightTotal: true, totalSuppliers: true, customerPay: true }, orderBy: { date: 'asc' } }),
+    db.shipment.groupBy({ by: ['contractorId'], where: { contractorId: { not: null }, isTest: false, ...dateFilter }, _count: { _all: true }, _sum: { freightTotal: true, totalSuppliers: true } }),
+    db.shipment.groupBy({ by: ['destination'], where: { destination: { not: null }, isTest: false, ...dateFilter }, _count: { _all: true }, _sum: { freightTotal: true, totalSuppliers: true } }),
+    db.shipment.groupBy({ by: ['routeCode'], where: { routeCode: { not: null }, isTest: false, ...dateFilter }, _count: { _all: true }, _sum: { freightTotal: true } }),
+    db.shipment.groupBy({ by: ['collectionStatus'], where: { ...dateFilter, isTest: false }, _count: { _all: true } }),
   ])
   const sum = agg._sum
   const statusCounts: Record<string, number> = {}

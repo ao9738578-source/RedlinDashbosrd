@@ -70,6 +70,9 @@ export async function GET(req: Request) {
     }
     const capped = total > MAX_ROWS
     if (!all.length) throw new ApiError(400, 'لا توجد شحنات مطابقة للفلاتر الحالية — وسّع الفلاتر ثم أعد المحاولة')
+    // D — الصفوف التجريبية (isTest) مستبعدة من التقارير كلها (الإجماليات مستبعدة أصلًا على الخادم)
+    const exportRows = all.filter((s) => !s.isTest)
+    if (!exportRows.length) throw new ApiError(400, 'لا توجد شحنات مطابقة للفلاتر الحالية — وسّع الفلاتر ثم أعد المحاولة')
 
     // ── الصلاحيات: أعمدة الجدول (shipcols.*) + فئات المبالغ/البنود ──
     const perms = user.permissions ?? []
@@ -183,7 +186,7 @@ export async function GET(req: Request) {
     if (searchParam) filterParts.push(`بحث: «${searchParam}»`)
     ws.mergeCells(2, 1, 2, lastCol)
     const sub = ws.getCell(2, 1)
-    sub.value = `${filterParts.length ? 'الفلاتر: ' + filterParts.join(' · ') : 'كل الشحنات (بدون فلاتر)'} — عدد الصفوف: ${all.length.toLocaleString('en-US')}${capped ? ` من ${total.toLocaleString('en-US')} (الحد الأقصى للتصدير ${MAX_ROWS.toLocaleString('en-US')})` : ''}`
+    sub.value = `${filterParts.length ? 'الفلاتر: ' + filterParts.join(' · ') : 'كل الشحنات (بدون فلاتر)'} — عدد الصفوف: ${exportRows.length.toLocaleString('en-US')}${capped ? ` من ${total.toLocaleString('en-US')} (الحد الأقصى للتصدير ${MAX_ROWS.toLocaleString('en-US')})` : ''}`
     sub.font = xfont({ bold: true, size: 11, color: { argb: XL.DARK } })
     sub.alignment = XCENTER
     sub.fill = xfill(XL.FILL_HEAD)
@@ -243,7 +246,7 @@ export async function GET(req: Request) {
 
     // ── صفوف البيانات ──
     const netColIdx = defs.findIndex((d) => d.header === 'صافي الربح') + 1
-    all.forEach((s, idx) => {
+    exportRows.forEach((s, idx) => {
       const row = ws.getRow(headerRowIndex + 1 + idx)
       const alt = idx % 2 === 1
       defs.forEach((d, i) => {
@@ -283,17 +286,17 @@ export async function GET(req: Request) {
     })
 
     // ── صف الإجمالي ──
-    const totalRowIndex = headerRowIndex + 1 + all.length
+    const totalRowIndex = headerRowIndex + 1 + exportRows.length
     const totalRow = ws.getRow(totalRowIndex)
     const sumCols = defs.map((d, i) => ({ d, i: i + 1 })).filter(({ d }) => d.kind === 'money' || d.kind === 'qty')
     const sums = new Map<number, number>()
-    for (const s of all) {
+    for (const s of exportRows) {
       for (const { d, i } of sumCols) {
         const n = Number(d.val(s))
         if (Number.isFinite(n) && n !== 0) sums.set(i, (sums.get(i) ?? 0) + n)
       }
     }
-    totalRow.getCell(1).value = `الإجمالي — ${all.length.toLocaleString('en-US')} شحنة`
+    totalRow.getCell(1).value = `الإجمالي — ${exportRows.length.toLocaleString('en-US')} شحنة`
     totalRow.getCell(1).font = xfont({ bold: true, size: 12, color: { argb: XL.DARK } })
     for (const { i } of sumCols) {
       const cell = totalRow.getCell(i)
@@ -321,7 +324,7 @@ export async function GET(req: Request) {
     // فلترة أعمدة فوق نطاق البيانات + رأس مجمد
     ws.autoFilter = {
       from: { row: headerRowIndex, column: 1 },
-      to: { row: headerRowIndex + all.length, column: lastCol },
+      to: { row: headerRowIndex + exportRows.length, column: lastCol },
     }
 
     const buf = await wb.xlsx.writeBuffer()

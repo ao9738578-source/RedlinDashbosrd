@@ -133,6 +133,8 @@ export async function dailyShipmentKpis(dateISO: string | null | undefined, cont
   const baseWhere: Prisma.ShipmentWhereInput = {
     date: { gte: from, lte: to },
     status: { notIn: [...RECEIPT_EXCLUDED_STATUSES] },
+    // الصفوف التجريبية مستبعدة من مؤشرات الأداء
+    isTest: false,
   }
   if (contractorId) baseWhere.contractorId = contractorId
 

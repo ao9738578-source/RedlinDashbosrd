@@ -34,7 +34,7 @@ export async function executiveSummary(q: URLSearchParams, user?: { permissions:
     dailyShipmentKpis(asOf),
     db.shipment.groupBy({
       by: ['contractorId'],
-      where: { contractorId: { not: null }, isReceiptDelivered: false, status: { notIn: [...RECEIPT_EXCLUDED_STATUSES] } },
+      where: { contractorId: { not: null }, isReceiptDelivered: false, isTest: false, status: { notIn: [...RECEIPT_EXCLUDED_STATUSES] } },
       _count: { _all: true },
     }),
     db.extraCost.groupBy({

@@ -1,4 +1,4 @@
-import { ApiError, handle, readBody } from '@/lib/server/http'
+import { ApiError, handle, readBody, round2 } from '@/lib/server/http'
 import { requirePerm } from '@/lib/server/session'
 import { ensureSeeded } from '@/lib/server/seed'
 import { logAudit } from '@/lib/server/audit'
@@ -59,18 +59,25 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       const moneyTouched = MONEY_FIELDS.some((k) => b[k] !== undefined)
       const contractorChanged = b.contractorId !== undefined && b.contractorId !== s.contractorId
       // بنود النقلة الإضافية: هل طلب المستخدم تعديل تعتيق/مبيت/تحويلة/دروب؟
-      const prevExtras = extrasFromShipment(s)
+      const prevExtrasRaw = extrasFromShipment(s)
       const touchedExtras = extrasTouched(b)
+      // نموذج الشحنة الجديد: تغيير عدد العربيات أثر مالي (كل الإجماليات = القيمة × العدد)
+      // — يستلزم إعادة إثبات القيد ومزامنة البنود بالمضاعِف الجديد (مسار التصحيح القائم)
+      const perTruck = Boolean((s as any).perTruckPricing)
+      const oldQty = perTruck ? Math.max(1, Number(s.truckCount ?? 1) || 1) : 1
+      const newQtyRaw = b.truckCount !== undefined ? (Number(b.truckCount ?? 1) || 1) : (Number(s.truckCount ?? 1) || 1)
+      const newQty = perTruck ? Math.max(1, newQtyRaw) : 1
+      const qtyChanged = perTruck && b.truckCount !== undefined && newQty !== oldQty
 
       // حماية الأثر المالي: الشحنات المحصّلة لا تُعدّل مبالغها أبدًا
       if ((moneyTouched || touchedExtras) && s.collectionStatus === 'collected') {
         throw new ApiError(409, 'لا يمكن تعديل مبالغ شحنة تم تحصيلها — استخدم قيدًا عكسيًا أو إذن تصحيح وفق سياسة النظام')
       }
 
-      // المزامنة المحاسبية المتتالية: تغيير المقاول أو المبالغ على شحنة مُرحّلة
+      // المزامنة المحاسبية المتتالية: تغيير المقاول أو المبالغ أو عدد العربيات على شحنة مُرحّلة
       // → عكس القيد النشط ثم إعادة إثباته بالبيانات الجديدة (نقل مستحقات المقاول القديم ← الجديد على 2102)
       let reversalNo: string | null = null
-      if (moneyTouched || contractorChanged) {
+      if (moneyTouched || contractorChanged || qtyChanged) {
         const activeJE = await getActiveDeliveryJournal(tx, id)
         if (activeJE) {
           const reversal = await reverseJournal(tx, activeJE.id, user, `تصحيح بيانات الشحنة ${s.shipmentNo ?? ''} قبل التعديل`)
@@ -93,6 +100,16 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       if (b.truckRows !== undefined) {
         const rowsData = await resolveTruckRowsInput(tx, b.truckRows)
         Object.assign(data, rowsData)
+      } else if (qtyChanged && s.truckRows) {
+        // شفاء اتساق النموذج الجديد: عدد العربيات المحفوظ هو المرجع — لو الصف الواحد
+        // في JSON اختلف عنه يُزامَن تلقائيًا (كان سبب ظهور «جامبو ×2» لشحنة محفوظة بكمية 1)
+        try {
+          const parsed = JSON.parse(s.truckRows)
+          if (Array.isArray(parsed) && parsed.length === 1) {
+            parsed[0].count = newQty
+            data.truckRows = JSON.stringify(parsed)
+          }
+        } catch { /* JSON غير صالح — يُترك كما هو */ }
       }
 
       // رقم الديليفري فريد على مستوى النظام — تحقق عند تغييره
@@ -123,8 +140,12 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       }
 
       // ── مزامنة بنود النقلة الإضافية (تعتيق/مبيت/تحويلة/دروب) مع البنود والقيود ──
+      // نموذج الشحنة الجديد: بند المقاول المُرحّل = المبلغ المخزن × عدد العربيات —
+      // القيم السابقة والنهائية تُضرب بنفس معامل كل جانب حتى يتساوى القيد مع الإجماليات.
+      // تغيير عدد العربيات يستلزم المزامنة أيضًا (مبلغ البنود يتبع العدد) — مسار التصحيح القائم
       let extrasSyncNote: string | null = null
-      if (touchedExtras || contractorChanged) {
+      const syncExtras = touchedExtras || contractorChanged || qtyChanged
+      if (syncExtras) {
         // تغيير المقاول: بنود المقاول القديم تُسحب بالكامل (عكس القيود + حذف)
         let cleared: string[] = []
         if (contractorChanged) {
@@ -136,7 +157,20 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
           include: { customer: { select: { id: true, name: true } }, contractor: { select: { id: true, name: true } } },
         })
         if (fresh) {
-          const finalExtras = extrasFromShipment(fresh)
+          const finalQty = perTruck ? Math.max(1, Number(fresh.truckCount ?? 1) || 1) : 1
+          const rawFinal = extrasFromShipment(fresh)
+          const finalExtras = {
+            aging: round2(rawFinal.aging * finalQty),
+            overnight: round2(rawFinal.overnight * finalQty),
+            transfer: round2(rawFinal.transfer * finalQty),
+            drop: round2(rawFinal.drop * finalQty),
+          }
+          const prevExtras = {
+            aging: round2(prevExtrasRaw.aging * oldQty),
+            overnight: round2(prevExtrasRaw.overnight * oldQty),
+            transfer: round2(prevExtrasRaw.transfer * oldQty),
+            drop: round2(prevExtrasRaw.drop * oldQty),
+          }
           const sync = await syncShipmentExtras(tx, fresh, finalExtras, { userId: user.userId, username: user.username }, prevExtras)
           const parts: string[] = []
           if (sync.created.length) parts.push(`إنشاء: ${sync.created.join('، ')}`)
@@ -166,7 +200,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         action: 'update', entity: 'shipment', entityId: id,
         notes: `تعديل الشحنة ${s.shipmentNo}${reversalNo ? ` — عكس القيد ${reversalNo}` : ''}${repostNo ? ` — إعادة إثبات بالقيد ${repostNo}` : ''}${contractorChanged ? ' — نقل المستحقات بين المقاولين تلقائيًا' : ''}${extrasSyncNote ? ` — مزامنة بنود النقلة: ${extrasSyncNote}` : ''}`,
         user: { userId: user.userId, username: user.username },
-        before: { freightTotal: s.freightTotal, freightCost: s.freightCost, totalSuppliers: s.totalSuppliers, contractorId: s.contractorId, ...prevExtras },
+        before: { freightTotal: s.freightTotal, freightCost: s.freightCost, totalSuppliers: s.totalSuppliers, contractorId: s.contractorId, ...prevExtrasRaw },
         after: { ...data, reversalNo, repostNo, extrasSyncNote },
       })
       void updated
