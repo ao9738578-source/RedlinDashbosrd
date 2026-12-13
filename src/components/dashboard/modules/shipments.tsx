@@ -1586,7 +1586,7 @@ export function ShipmentsModule() {
                   </button>
                 </th>
                 {cols.shipmentNo && <SortHeader label="رقم الشحنة" k="shipmentNo" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center w-28" />}
-                {cols.customer && <SortHeader label="العميل / المستلم" k="customer" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />}
+                {cols.customer && <SortHeader label="العميل / المستلم" k="customer" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="w-48 whitespace-nowrap" title="العميل / المستلم" />}
                 {cols.destination && <th scope="col" className="font-medium px-4 py-3 w-36">الجهة</th>}
                 {cols.pieces && <th scope="col" className="font-medium px-4 py-3 text-center w-20" title="كام قطعة">القطع</th>}
                 {cols.loadType && <th scope="col" className="font-medium px-4 py-3 text-center w-24" title="أدوات التحميل / نوع الحمولة">أدوات التحميل</th>}
