@@ -1394,11 +1394,11 @@ export function ShipmentsModule() {
                       {cols.shipmentNo && s.billNo && <div className="text-[10px] text-muted-foreground tnum truncate-1">بوليصة: {s.billNo}</div>}
                     </button>
                   </div>
-                  {cols.status && <Badge variant="outline" className={sMeta.tone + ' shrink-0'}>{sMeta.label}</Badge>}
-                  {s.isTest && <Badge variant="outline" className="shrink-0 font-bold bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800/60 dark:text-slate-300 dark:border-slate-600">تجريبية</Badge>}
+                  {cols.status && <Badge variant="outline" className={cn('max-w-[46%] shrink-0 justify-center text-center whitespace-normal leading-tight text-[11px] px-2 break-words', sMeta.tone)}>{sMeta.label}</Badge>}
+                  {s.isTest && <Badge variant="outline" className="max-w-[46%] shrink-0 justify-center text-center whitespace-normal leading-tight text-[11px] px-2 font-bold break-words bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800/60 dark:text-slate-300 dark:border-slate-600">تجريبية</Badge>}
                 </div>
                 {s.stopped && cols.status && (
-                  <Badge variant="outline" className="w-full justify-center font-bold bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-900/40 dark:text-rose-300 dark:border-rose-900/60">
+                  <Badge variant="outline" className="w-full justify-center text-center whitespace-normal leading-tight font-bold bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-900/40 dark:text-rose-300 dark:border-rose-900/60">
                     بتقف تاني يوم — لم تُحمّل في يومها
                   </Badge>
                 )}
@@ -1594,7 +1594,7 @@ export function ShipmentsModule() {
                 {cols.loadType && <SortHeader label="عدد العربيات" k="truckCount" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center w-20" title="عدد العربيات" />}
                 {cols.contractor && <SortHeader label="المقاول" k="contractor" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="w-28" />}
                 {cols.date && <SortHeader label="التاريخ" k="date" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center w-28" />}
-                {cols.status && <SortHeader label="الحالة" k="status" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center w-32" />}
+                {cols.status && <SortHeader label="الحالة" k="status" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center w-44" />}
                 {/* بنود النقلة الإضافية — صلاحية العمود + shipments.extras.view */}
                 {cols.aging && <th scope="col" className="font-medium px-4 py-3 text-left w-20" title="التعتيق">تعتيق</th>}
                 {cols.overnight && <th scope="col" className="font-medium px-4 py-3 text-left w-20" title="المبيت">مبيت</th>}
@@ -1712,18 +1712,21 @@ export function ShipmentsModule() {
                         <td className="px-4 py-3 align-middle text-xs tnum text-center whitespace-nowrap cursor-pointer" onClick={() => setSelected(s.id)}>{fmtDate(s.date)}</td>
                       )}
                       {cols.status && (
-                        <td className="px-4 py-3 align-middle text-center whitespace-nowrap cursor-pointer" onClick={() => setSelected(s.id)}>
-                          <Badge variant="outline" className={sMeta.tone}>{sMeta.label}</Badge>
-                          {s.isTest && (
-                            <Badge variant="outline" className="mt-1 font-bold bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800/60 dark:text-slate-300 dark:border-slate-600" title="صف تجريبي — مستبعد من كل الإجماليات والتقارير">
-                              تجريبية
-                            </Badge>
-                          )}
-                          {s.stopped && (
-                            <Badge variant="outline" className="mt-1 font-bold bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-900/40 dark:text-rose-300 dark:border-rose-900/60" title="لم تُحمّل في يومها — متوقفة عن التحميل (بتقف تاني يوم)">
-                              بتقف تاني يوم
-                            </Badge>
-                          )}
+                        <td className="px-2 py-3 align-middle text-center overflow-hidden cursor-pointer" onClick={() => setSelected(s.id)}>
+                          {/* الشارات تتراكم عموديًا داخل الخلية — النص الطويل يلتف داخل الشارة ولا يتداخل على الأعمدة المجاورة */}
+                          <div className="flex flex-col items-center gap-1 min-w-0 max-w-full">
+                            <Badge variant="outline" className={cn('max-w-full whitespace-normal leading-tight text-[11px] px-2 break-words', sMeta.tone)}>{sMeta.label}</Badge>
+                            {s.isTest && (
+                              <Badge variant="outline" className="max-w-full whitespace-normal leading-tight text-[11px] px-2 font-bold break-words bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-800/60 dark:text-slate-300 dark:border-slate-600" title="صف تجريبي — مستبعد من كل الإجماليات والتقارير">
+                                تجريبية
+                              </Badge>
+                            )}
+                            {s.stopped && (
+                              <Badge variant="outline" className="max-w-full whitespace-normal leading-tight text-[11px] px-2 font-bold break-words bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-900/40 dark:text-rose-300 dark:border-rose-900/60" title="لم تُحمّل في يومها — متوقفة عن التحميل (بتقف تاني يوم)">
+                                بتقف تاني يوم
+                              </Badge>
+                            )}
+                          </div>
                         </td>
                       )}
                       {cols.aging && (
