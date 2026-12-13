@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import useSWR from 'swr'
-import { Plus, PackageSearch, Filter, X, Search, Printer, ArrowLeft, ArrowUp, ArrowDown, ArrowUpDown, Trash2, FileSpreadsheet, CheckSquare, Layers, Banknote, Link2, Truck, Pencil, AlertTriangle, HandCoins, TrendingUp, Settings2, Eye, EyeOff, Check, Wrench } from 'lucide-react'
+import { Plus, PackageSearch, Filter, X, Search, Printer, ArrowLeft, ArrowUp, ArrowDown, ArrowUpDown, Trash2, FileSpreadsheet, CheckSquare, Layers, Banknote, Link2, Truck, Pencil, AlertTriangle, HandCoins, TrendingUp, Settings2, Eye, EyeOff, Check, Wrench, ClipboardList } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -147,6 +147,20 @@ function localDateStr(d: Date = new Date()): string {
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const day = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${day}`
+}
+
+// تحقق تاريخ الشحنة — لا تاريخ مستقبلي ولا أقدم من سنة (نفس قاعدة الخادم، بتوقيت الجهاز)
+// يعيد رسالة الخطأ العربية أو '' إذا كان التاريخ سليمًا — الفارغ مسموح (الخادم يعيّن اليوم)
+function shipmentDateError(dateStr: string): string {
+  const s = String(dateStr ?? '').trim().slice(0, 10)
+  if (!s) return ''
+  if (isNaN(new Date(s + 'T00:00:00').getTime())) return 'تاريخ الشحنة غير صالح — اختر تاريخًا صحيحًا'
+  const n = new Date()
+  const today = localDateStr(n)
+  const oneYearAgo = localDateStr(new Date(n.getFullYear() - 1, n.getMonth(), n.getDate()))
+  if (s > today) return 'تاريخ الشحنة لا يمكن أن يكون في المستقبل — اختر اليوم أو تاريخًا ماضيًا خلال سنة'
+  if (s < oneYearAgo) return 'تاريخ الشحنة لا يمكن أن يكون أقدم من سنة — صحّح التاريخ قبل الحفظ'
+  return ''
 }
 
 // نموذج الإنشاء الفارغ — الحالة تُفرض دائمًا من الخادم (جديدة)
@@ -499,140 +513,8 @@ function TruckTypesManageDialog({ open, onOpenChange }: { open: boolean; onOpenC
   )
 }
 
-// قسم الشاحنات — مشترك بين نموذجي الإنشاء والتعديل
-// كل صف: قائمة اختيار النوع (تُقرأ حيًّا من جدول الأنواع، وتُعطَّل الأنواع المختارة
-// في الصفوف الأخرى) + حقل عدد + زر إزالة — مع زر «إضافة شاحنة» وزر الترس لإدارة
-// الأنواع، وإجمالي تلقائي لعدد الشاحنات
-function TruckRowsSection({ rows, onChange, types, typesReady, onManage, canManage }: {
-  rows: TruckRow[]
-  onChange: (next: TruckRow[]) => void
-  types: TruckTypeInfo[]
-  typesReady: boolean
-  onManage: () => void
-  canManage: boolean
-}) {
-  const freeType = firstFreeTruckType(rows, types)
-  const total = rows.reduce((a, r) => a + (Number(r.count) || 0), 0)
-  // خيارات كل صف: الأنواع النشطة + الأنواع المختارة في الصفوف ولو مخفية (تبقى ظاهرة كما اختيرت)
-  const options = types.filter((t) => t.active || rows.some((r) => r.typeId === t.id))
-  return (
-    <div className="sm:col-span-2">
-      <div className="rounded-lg border border-muted-foreground/30 bg-muted/30 p-4 space-y-3">
-        <div className="flex items-center justify-between flex-wrap gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-            <Truck className="size-4" />
-            الشاحنات
-          </div>
-          <div className="flex items-center gap-1.5">
-            {canManage && (
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-11 w-11 min-h-[44px]"
-                title="إدارة أنواع الشاحنات"
-                aria-label="إدارة أنواع الشاحنات"
-                onClick={onManage}
-              >
-                <Settings2 className="size-4" />
-              </Button>
-            )}
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="h-11 min-h-[44px] px-3"
-              disabled={!typesReady || freeType === null}
-              title={freeType === null ? 'جميع الأنواع مضافة بالفعل — أضف نوعًا جديدًا من زر الترس' : undefined}
-              onClick={() => { if (freeType) onChange([...rows, { typeId: freeType.id, count: '', name: freeType.name }]) }}
-            >
-              <Plus className="size-4" /> إضافة شاحنة
-            </Button>
-          </div>
-        </div>
-        {rows.length === 0 && (
-          <div className="text-xs text-muted-foreground py-1">
-            {!typesReady
-              ? 'جاري تحميل أنواع الشاحنات...'
-              : types.length === 0
-                ? 'لا توجد أنواع شاحنات — أضف نوعًا من زر الترس'
-                : 'لا توجد شاحنات — اضغط «إضافة شاحنة» لإضافة صف'}
-          </div>
-        )}
-        <div className="space-y-2.5">
-          {rows.map((row, idx) => (
-            <div key={idx} className="flex items-end gap-2">
-              <div className="flex-1 min-w-0 space-y-1">
-                <label className="text-xs font-medium block">نوع الشاحنة</label>
-                <Select
-                  value={row.typeId}
-                  onValueChange={(val) => {
-                    const next = [...rows]
-                    const t = types.find((x) => x.id === val)
-                    next[idx] = { ...next[idx], typeId: val, name: t?.name }
-                    onChange(next)
-                  }}
-                >
-                  <SelectTrigger className="h-11 min-h-[44px] w-full text-sm rounded-[8px]">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {options.map((t) => {
-                      // منع تكرار النوع نفسه — يُعطَّل في بقية الصفوف
-                      const taken = rows.some((r, i) => i !== idx && r.typeId === t.id)
-                      return (
-                        <SelectItem key={t.id} value={t.id} disabled={taken}>{t.name}</SelectItem>
-                      )
-                    })}
-                    {/* نوع مختار لم يعد في القائمة (حُذف من جهاز آخر مثلًا) — يظهر كما هو لتعديل عدده */}
-                    {row.typeId && !options.some((t) => t.id === row.typeId) && (
-                      <SelectItem value={row.typeId}>{row.name || 'نوع غير متوفر'}</SelectItem>
-                    )}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="w-20 sm:w-24 shrink-0 space-y-1">
-                <label className="text-xs font-medium block">العدد</label>
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  placeholder="0"
-                  value={row.count}
-                  onChange={(e) => {
-                    const next = [...rows]
-                    next[idx] = { ...next[idx], count: e.target.value }
-                    onChange(next)
-                  }}
-                  className="tnum h-11 min-h-[44px] w-full text-sm rounded-[8px]"
-                />
-              </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-11 w-11 min-h-[44px] shrink-0 text-destructive hover:text-destructive hover:bg-destructive/10"
-                title="إزالة الشاحنة"
-                aria-label="إزالة الشاحنة"
-                onClick={() => onChange(rows.filter((_, i) => i !== idx))}
-              >
-                <Trash2 className="size-4" />
-              </Button>
-            </div>
-          ))}
-        </div>
-        {/* عدد الشاحنات — يُحسب تلقائيًا كمجموع أعداد الصفوف */}
-        <div className="flex items-center justify-between pt-2 border-t border-muted-foreground/20 text-xs">
-          <span className="text-muted-foreground">عدد الشاحنات — إجمالي تلقائي</span>
-          <b className="tnum num-ltr text-foreground">{fmtNum(total)} شاحنة</b>
-        </div>
-      </div>
-    </div>
-  )
-}
-
 // =========================================================================
-// قسم الشاحنة الواحدة — نموذج الشحنة الجديد: نوع شاحنة واحد + عدد عربيات.
+// قسم الشاحنة الواحدة — نموذج الشحنة: نوع شاحنة واحد + عدد عربيات (الإنشاء والتعديل).
 // النوع من إدارة أنواع الشاحنات (القائمة نفسها)، والعدد يدوي (افتراضي 1، أدنى 1).
 // عدد الشاحنات المعروض = عدد العربيات نفسه (تلقائي). المبالغ تُسجَّل لـ عربة واحدة
 // والإجماليات تُحسب = عدد العربيات × قيمة العربة (يظهر في صندوق الإجماليات بالأسفل).
@@ -912,6 +794,8 @@ export function ShipmentsModule() {
   const [status, setStatus] = React.useState<string>('all')
   // F — نافذة إصلاح المبيت المكرر (لمرة واحدة — معاينة ثم تطبيق بالتأكيد)
   const [repairOpen, setRepairOpen] = React.useState(false)
+  // تقارير جودة البيانات — الشحنات متعددة الشاحنات + التواريخ غير الصالحة (مراجعة يدوية)
+  const [dqOpen, setDqOpen] = React.useState(false)
   const [destination, setDestination] = React.useState<string>('all')
   const [contractor, setContractor] = React.useState<string>('all')
   const [province, setProvince] = React.useState<string>('all')
@@ -1163,6 +1047,16 @@ export function ShipmentsModule() {
               <Wrench className="size-4" /> <span className="hidden sm:inline">إصلاح المبيت المكرر</span>
             </Button>
           )}
+          {/* تقارير جودة البيانات — الشحنات المحفوظة بأكثر من نوع شاحنة + التواريخ غير الصالحة
+              (مستقبلي أو أقدم من سنة) — مراجعة وتصحيح يدوي، لا تصحيح تلقائي */}
+          <Button
+            variant="outline"
+            onClick={() => setDqOpen(true)}
+            className="flex-1 sm:flex-none min-h-[40px]"
+            title="الشحنات المحفوظة بأكثر من نوع شاحنة + الشحنات بتاريخ مستقبلي أو أقدم من سنة — مراجعة وتصحيح يدوي"
+          >
+            <ClipboardList className="size-4" /> <span className="hidden sm:inline">جودة البيانات</span>
+          </Button>
           <Button onClick={() => setAddOpen(true)} className="flex-1 sm:flex-none min-h-[40px]">
             <Plus className="size-4" /> <span className="hidden sm:inline">شحنة جديدة</span><span className="sm:hidden">جديد</span>
           </Button>
@@ -1972,6 +1866,13 @@ export function ShipmentsModule() {
       {/* F — إصلاح المبيت المكرر (لمرة واحدة): معاينة ← تأكيد ← تطبيق + فحص القيود */}
       <RepairDupOvernightDialog open={repairOpen} onOpenChange={setRepairOpen} onDone={() => mutate()} />
 
+      {/* تقارير جودة البيانات — الشحنات متعددة الشاحنات + التواريخ غير الصالحة */}
+      <DataQualityDialog
+        open={dqOpen}
+        onOpenChange={setDqOpen}
+        onOpenShipment={(sid) => { setDqOpen(false); setSelected(sid) }}
+      />
+
       {/* Waybill print dialog */}
       <WaybillPrint
         shipment={waybillShipment}
@@ -2034,6 +1935,151 @@ export function ShipmentsModule() {
   )
 }
 
+// =========================================================================
+// تقارير جودة البيانات — تقريران للمراجعة اليدوية فقط (لا تصحيح تلقائي):
+//  1) الشحنات المحفوظة بأكثر من صف شاحنات (نوعين فأكثر) — النموذج الحالي نقلة
+//     نوع واحد، وهذه شحنات قديمة تبقى بإجمالياتها المخزنة وصافيها كما هي حتى
+//     يفتحها المالك ويصححها يدويًا واحدة تلو الأخرى.
+//  2) الشحنات بتاريخ غير صالح (مستقبلي أو أقدم من سنة) — برقمها وتاريخها المخزن.
+// المبالغ تظهر لمن يملك صلاحية الأسعار فقط (الخادم يفرض ذلك في التقرير نفسه).
+// =========================================================================
+function DataQualityDialog({ open, onOpenChange, onOpenShipment }: {
+  open: boolean
+  onOpenChange: (v: boolean) => void
+  onOpenShipment: (id: string) => void
+}) {
+  const { data, error, isLoading } = useSWR<any>(open ? '/api/shipments/data-quality' : null, fetcher, { revalidateOnFocus: false })
+  const multi: any[] = data?.multiTruck ?? []
+  const bad: any[] = data?.badDates ?? []
+  // المبالغ يعيدها الخادم لمن يملك صلاحية الأسعار فقط — تُعرض إن وُجدت
+  const showMoney = multi.length > 0 && multi.every((r: any) => r.net != null)
+  const issueLabel: Record<string, string> = { future: 'تاريخ في المستقبل', too_old: 'أقدم من سنة' }
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-3xl max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>تقارير جودة البيانات</DialogTitle>
+          <DialogDescription>
+            تقريران للمراجعة اليدوية — لا تصحيح تلقائي: الشحنات المحفوظة بأكثر من نوع شاحنة (النموذج الحالي نقلة نوع واحد)، والشحنات بتاريخ مستقبلي أو أقدم من سنة.
+          </DialogDescription>
+        </DialogHeader>
+        {isLoading && <Skeleton className="h-40 rounded-xl" />}
+        {error && !data && (
+          <div className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">تعذّر تحميل التقرير — {error?.message || 'خطأ غير متوقع'}</div>
+        )}
+        {data && (
+          <div className="space-y-5 py-1">
+            {/* 1 — الشحنات بأكثر من صف شاحنات */}
+            <section className="space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Truck className="size-4" />
+                <h3 className="text-sm font-bold">الشحنات المحفوظة بأكثر من نوع شاحنة</h3>
+                <Badge variant="outline" className="tnum">{fmtNum(multi.length)}</Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                الصفوف والإجماليات والصافي المعروضة هي القيم المخزنة نفسها — لن تتغير حتى تُفتح الشحنة وتُصحّح يدويًا (نوع واحد وعدده ثم حفظ).
+              </p>
+              {multi.length === 0 ? (
+                <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+                  لا توجد شحنات بأكثر من نوع شاحنة — كل النقلات محفوظة بنوع واحد.
+                </div>
+              ) : (
+                <div className="rounded-lg border border-border overflow-x-auto max-h-72 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted/50 sticky top-0">
+                      <tr>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">رقم الشحنة</th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">العميل</th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">صفوف الشاحنات المخزنة</th>
+                        {showMoney && <th scope="col" className="px-3 py-2 text-left font-medium">إجمالي العميل</th>}
+                        {showMoney && <th scope="col" className="px-3 py-2 text-left font-medium">إجمالي المقاول</th>}
+                        {showMoney && <th scope="col" className="px-3 py-2 text-left font-medium">الصافي</th>}
+                        <th scope="col" className="px-3 py-2 text-center font-medium w-16">فتح</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {multi.map((r: any) => (
+                        <tr key={r.id} className="border-t border-border">
+                          <td className="px-3 py-2 font-mono font-bold">{r.shipmentNo}</td>
+                          <td className="px-3 py-2">{r.customerName ?? '-'}</td>
+                          <td className="px-3 py-2">
+                            {(r.rows ?? []).map((row: any) => `${row.name} ×${fmtNum(row.count)}`).join('، ')}
+                            <span className="text-muted-foreground tnum"> (العدد الكلي المحفوظ: {fmtNum(r.truckCount ?? 0)})</span>
+                          </td>
+                          {showMoney && <td className="px-3 py-2 text-left tnum num-ltr whitespace-nowrap">{fmtNum(r.customerTotal)} ج.م</td>}
+                          {showMoney && <td className="px-3 py-2 text-left tnum num-ltr whitespace-nowrap">{fmtNum(r.contractorTotal)} ج.م</td>}
+                          {showMoney && (
+                            <td className={cn('px-3 py-2 text-left tnum num-ltr font-bold whitespace-nowrap', Number(r.net) >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400')}>
+                              {fmtNum(r.net)} ج.م
+                            </td>
+                          )}
+                          <td className="px-3 py-2 text-center">
+                            <Button variant="outline" size="sm" className="min-h-[36px]" onClick={() => onOpenShipment(r.id)}>فتح</Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+            {/* 2 — التواريخ غير الصالحة */}
+            <section className="space-y-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <AlertTriangle className="size-4 text-amber-600" />
+                <h3 className="text-sm font-bold">الشحنات بتاريخ غير صالح (مستقبلي أو أقدم من سنة)</h3>
+                <Badge variant="outline" className="tnum">{fmtNum(bad.length)}</Badge>
+              </div>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                القاعدة من الآن: تاريخ الشحنة لا يمكن أن يكون في المستقبل ولا أقدم من سنة — الشحنات المخزنة المخالفة تُعرض هنا ولا تُصحّح تلقائيًا، فاتحها وصحّح تاريخها من التعديل المسموح.
+              </p>
+              {bad.length === 0 ? (
+                <div className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs text-emerald-800 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-200">
+                  لا توجد شحنات بتاريخ مستقبلي أو أقدم من سنة — كل التواريخ المخزنة سليمة.
+                </div>
+              ) : (
+                <div className="rounded-lg border border-border overflow-x-auto max-h-72 overflow-y-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted/50 sticky top-0">
+                      <tr>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">رقم الشحنة</th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">العميل</th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">التاريخ المخزن</th>
+                        <th scope="col" className="px-3 py-2 text-right font-medium">المشكلة</th>
+                        <th scope="col" className="px-3 py-2 text-center font-medium w-16">فتح</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {bad.map((r: any) => (
+                        <tr key={r.id} className="border-t border-border">
+                          <td className="px-3 py-2 font-mono font-bold">{r.shipmentNo}</td>
+                          <td className="px-3 py-2">{r.customerName ?? '-'}</td>
+                          <td className="px-3 py-2 tnum whitespace-nowrap">{fmtDate(r.date)}</td>
+                          <td className="px-3 py-2">
+                            <Badge variant="outline" className="font-bold bg-rose-100 text-rose-700 border-rose-300 dark:bg-rose-900/40 dark:text-rose-300 dark:border-rose-900/60 whitespace-nowrap">
+                              {issueLabel[r.issue] ?? r.issue}
+                            </Badge>
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <Button variant="outline" size="sm" className="min-h-[36px]" onClick={() => onOpenShipment(r.id)}>فتح</Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>إغلاق</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
 function ShipmentCreateDialog({ open, onOpenChange, onCreated, onViewExisting }: { open: boolean; onOpenChange: (v: boolean) => void; onCreated: () => void; onViewExisting?: (deliveryNumber: string) => void }) {
   const { toast } = useToast()
   // صلاحية رؤية الأسعار — تتحكم في إظهار حقول المبالغ ومحرك التسعير التلقائي
@@ -2054,6 +2100,8 @@ function ShipmentCreateDialog({ open, onOpenChange, onCreated, onViewExisting }:
   const [v, setV] = React.useState<any>(emptyCreateForm())
   // صفوف الشاحنات الديناميكية — تُزامَن مع الحقول المخزنة (ton15/ton3/m6/truckCount/truckRows) عند كل تغيير
   const [truckRows, setTruckRows] = React.useState<TruckRow[]>([])
+  // خطأ تاريخ الشحنة — لا مستقبل ولا أقدم من سنة (خطأ فوري تحت الحقل + منع الحفظ)
+  const [dateErr, setDateErr] = React.useState('')
   // بناء الصف الافتراضي بعد تحميل الأنواع من قاعدة البيانات (مرة واحدة لكل فتح)
   const truckRowsInitRef = React.useRef(false)
   // بيانات الشحنة المكررة (رقم الديليفري موجود مسبقًا) — لعرض رابط سريع لعرضها
@@ -2072,6 +2120,7 @@ function ShipmentCreateDialog({ open, onOpenChange, onCreated, onViewExisting }:
       setSuggested(null)
       setErr('')
       setDupInfo(null)
+      setDateErr('')
     }
   }, [open])
 
@@ -2138,6 +2187,10 @@ function ShipmentCreateDialog({ open, onOpenChange, onCreated, onViewExisting }:
       if (!v.contractorId) { setErr('اختيار المقاول مطلوب — عيّن مقاول النقل قبل حفظ الشحنة'); setLoading(false); return }
       const neg = firstNegativeError(v)
       if (neg) { setErr(neg); setLoading(false); return }
+      // قاعدة تاريخ الشحنة: لا مستقبل ولا أقدم من سنة — خطأ فوري تحت الحقل والحفظ ممنوع
+      const dErr = shipmentDateError(v.date)
+      if (dErr) { setDateErr(dErr); setErr(dErr); setLoading(false); return }
+      setDateErr('')
       // الحالة تُفرض دائمًا من الخادم (جديدة) — ونمرر الحقول المالية الكاملة + علم النموذج الجديد
       // (perTruckPricing=true) حتى تُحسب الإجماليات = عدد العربيات × قيمة العربة على الخادم
       await apiPost('/api/shipments', { ...v, perTruckPricing: true })
@@ -2254,7 +2307,14 @@ function ShipmentCreateDialog({ open, onOpenChange, onCreated, onViewExisting }:
           </div>
           <div>
             <label className="text-xs font-medium">تاريخ الشحن</label>
-            <Input type="date" value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} />
+            <Input
+              type="date"
+              value={v.date}
+              onChange={(e) => { setV({ ...v, date: e.target.value }); setDateErr(shipmentDateError(e.target.value)) }}
+              aria-invalid={!!dateErr}
+            />
+            {/* خطأ تاريخ الشحنة فوري تحت الحقل — مستقبلي أو أقدم من سنة: الحفظ ممنوع */}
+            {dateErr && <div className="text-[11px] text-destructive mt-1" role="alert">{dateErr}</div>}
           </div>
           {/* التسعير المزدوج — سعر النولون للعميل (بيع) + سعر النولون للمقاول (تكلفة) + هامش الربح */}
           {canPrices && (
@@ -2532,26 +2592,63 @@ function ShipmentDetail({ id, onBack, onChanged }: { id: string; onBack: () => v
   const [editLoading, setEditLoading] = React.useState(false)
   const [editErr, setEditErr] = React.useState('')
   const [ev, setEv] = React.useState<any>(null)
-  // صفوف الشاحنات الديناميكية في نافذة التعديل — تُبنى من JSON الصفوف أو أعمدة
-  // المقاسات المحفوظة بعد تحميل قائمة الأنواع من قاعدة البيانات
+  // نموذج الشحنة: قسم الشاحنة الواحدة في نافذة التعديل — تُفتح بنوع الشحنة المخزن وعدده
+  // (JSON الصفوف أو أعمدة المقاسات للشحنات القديمة) بعد تحميل قائمة الأنواع من قاعدة البيانات
   const [editTruckRows, setEditTruckRows] = React.useState<TruckRow[]>([])
   const editTruckRowsInitRef = React.useRef(false)
-  // تحديث الصفوف + مزامنة فورية إلى الحقول المخزنة — نفس سلوك نموذج الإنشاء.
-  // C — نقلة نوع واحد (النموذج الجديد) يُشتق منها نوع الحمولة تلقائيًا؛ القديمة متعددة الأنواع تبقى بقيمتها
-  const updateEditTruckRows = (next: TruckRow[]) => {
-    setEditTruckRows(next)
+  // شحنات قديمة محفوظة بأكثر من نوع شاحنة: لا يوجد «نوع واحد» تُفتح به صامتًا — تُفتح
+  // القائمة بلا نوع مختار مع تحذير يعرض الصفوف المخزنة، والمالك يصححها يدويًا (نوع واحد
+  // وعدده ثم حفظ). لا دمج ولا حذف ولا إعادة حساب صامتة — ولا يُرسل شيء دون لمس القسم.
+  const [editMultiRows, setEditMultiRows] = React.useState<TruckRow[]>([])
+  // هل لمس المالك قسم الشاحنة في نافذة التعديل؟ بدون لمس: لا يُرسل truckRows فتبقى
+  // الصفوف والإجماليات المخزنة كما هي تمامًا
+  const editTruckTouchedRef = React.useRef(false)
+  // مزامنة الصف الواحد إلى الحقول المخزنة (truckCount + truckRows + الأعمدة القديمة +
+  // نوع الحمولة المشتق) — بصف صحيح فقط (نوع مختار) حتى لا يُمس المخزون بلا قرار صريح
+  const syncEditTruckFields = (row: TruckRow | null) => {
     setEv((prev: any) => {
-      if (!prev) return prev
-      const derived = next.length === 1 ? loadTypeFromTruckType(truckTypes.find((t) => t.id === next[0].typeId)) : null
-      return { ...prev, ...truckRowsToFields(next, truckTypes), ...(derived !== null ? { loadType: derived } : {}) }
+      if (!prev || !row || !row.typeId) return prev
+      const derived = loadTypeFromTruckType(truckTypes.find((t) => t.id === row.typeId))
+      return { ...prev, ...truckRowsToFields([row], truckTypes), ...(derived !== null ? { loadType: derived } : {}) }
     })
   }
   React.useEffect(() => {
     if (!editOpen) { editTruckRowsInitRef.current = false; return }
     if (editTruckRowsInitRef.current || !truckTypesReady || !shipment) return
-    if (canPrices) setEditTruckRows(truckRowsFromShipment(shipment, truckTypes))
+    if (canPrices) {
+      const rows = truckRowsFromShipment(shipment, truckTypes)
+      if (rows.length > 1) {
+        // أكثر من نوع مخزن — تُفتح القائمة بلا نوع مختار (العدد = الكمية الكلية المحفوظة
+        // حتى لا تتغير الإجماليات إلا بقرار صريح) مع تحذير يعرض الصفوف المخزنة
+        const savedQty = Math.max(1, Number(shipment?.truckCount ?? 1) || 1)
+        setEditMultiRows(rows)
+        setEditTruckRows([{ typeId: '', count: String(savedQty), name: '' }])
+      } else {
+        setEditMultiRows([])
+        setEditTruckRows(rows)
+      }
+    }
     editTruckRowsInitRef.current = true
   }, [editOpen, truckTypesReady, shipment, canPrices, truckTypes])
+  // تغيير نوع الشاحنة الواحد في نافذة التعديل — يبني الصف الواحد ويزامن الحقول المخزنة (C)
+  const onEditTruckType = (id: string, name: string) => {
+    editTruckTouchedRef.current = true
+    const count = String(Math.max(1, Number(editTruckRows[0]?.count) || 1))
+    const next: TruckRow[] = [{ typeId: id, count, name }]
+    setEditTruckRows(next)
+    // صُحّحت لصف واحد — تحذير الصفوف المتعددة لم مهم بعد الحفظ
+    setEditMultiRows([])
+    syncEditTruckFields(next[0])
+  }
+  // تغيير عدد العربيات في نافذة التعديل — يحدّث الصف الواحد ويزامن truckCount + truckRows
+  // (بصف صحيح فقط: تغيير العدد قبل اختيار النوع لا يمس المخزون حتى يُختار النوع)
+  const onEditTruckCount = (count: string) => {
+    editTruckTouchedRef.current = true
+    const row = editTruckRows[0]
+    const next: TruckRow[] = [{ typeId: row?.typeId ?? '', count, name: row?.name ?? '' }]
+    setEditTruckRows(next)
+    syncEditTruckFields(next[0].typeId ? next[0] : null)
+  }
   // إعادة الجدولة لليوم (بتقف تاني يوم) — hook قبل أي early return
   const [rescheduleLoading, setRescheduleLoading] = React.useState(false)
   // حماية من الضغط المكرر — كل عملية تُنفّذ مرة واحدة حتى مع النقر المتكرر
@@ -2747,8 +2844,11 @@ function ShipmentDetail({ id, onBack, onChanged }: { id: string; onBack: () => v
         ton15: shipment.ton15 ?? '', ton3: shipment.ton3 ?? '', m6: shipment.m6 ?? '',
       } : {}),
     })
-    // صفوف الشاحنات — تُبنى تلقائيًا بعد تحميل قائمة الأنواع (JSON الصفوف أو الأعمدة القديمة)
+    // قسم الشاحنة الواحدة — يُبنى تلقائيًا بعد تحميل قائمة الأنواع (JSON الصفوف أو
+    // الأعمدة القديمة، وتحذير الصفوف المتعددة للشحنات القديمة المخزنة بأكثر من نوع)
     setEditTruckRows([])
+    setEditMultiRows([])
+    editTruckTouchedRef.current = false
     editTruckRowsInitRef.current = false
     setEditErr('')
     setEditOpen(true)
@@ -2761,6 +2861,20 @@ function ShipmentDetail({ id, onBack, onChanged }: { id: string; onBack: () => v
       // تحقق الأرقام السالبة قبل الإرسال — رسالة عربية بأسماء الحقول بدل انتظار رفض الخادم
       const neg = firstNegativeError(ev)
       if (neg) { setEditErr(neg); setEditLoading(false); return }
+      // قسم الشاحنة الواحدة: لو لمس المالك النوع/العدد دون اختيار نوع صحيح وعدد ≥ ١
+      // → منع الحفظ برسالة واضحة (لا يُحفظ تعديل جزئي يُفسد صفوف الشاحنات المخزنة).
+      // عدم لمس القسم إطلاقًا يترك المخزون كما هو تمامًا — لا إرسال ولا تغيير.
+      if (editTruckTouchedRef.current) {
+        if (!editTruckRows[0]?.typeId) {
+          setEditErr('اختر نوع الشاحنة الصحيح وعدد العربيات ثم احفظ — لا يُحفظ قسم الشاحنة بلا نوع مختار')
+          setEditLoading(false); return
+        }
+        const cnt = Number(editTruckRows[0]?.count)
+        if (!Number.isFinite(cnt) || cnt < 1) {
+          setEditErr('عدد العربيات يجب أن يكون ١ على الأقل — أدخل العدد الصحيح ثم احفظ')
+          setEditLoading(false); return
+        }
+      }
       const payload: Record<string, unknown> = {}
       for (const k of SHIPMENT_EDIT_TEXT_FIELDS) payload[k] = ev[k] ?? ''
       // الشحنات القديمة (perTruckPricing=false): المبالغ المخزنة لكل النقلة بعدد محفوظ —
@@ -3230,18 +3344,32 @@ function ShipmentDetail({ id, onBack, onChanged }: { id: string; onBack: () => v
                 <label className="text-xs font-medium">عدد القطع</label>
                 <Input type="number" value={ev.policyQty ?? ''} onChange={(e) => setEv({ ...ev, policyQty: e.target.value })} placeholder="0" />
               </div>
-              {/* قسم الشاحنات — ديناميكي بأنواع قاعدة البيانات لمن يملك صلاحية الأسعار
-                  (يُحفظ JSON في الشحنة + الأعمدة القديمة للأنواع الأصلية)، وبدون الصلاحية
-                  يبقى إدخال عدد الشاحنات اليدوي كما كان — المقاسات لا تُعرض ولا تُحفظ */}
+              {/* قسم الشاحنة الواحدة — النموذج نفسه في الإنشاء والتعديل: نوع واحد + عدد عربيات
+                  لمن يملك صلاحية الأسعار (يُحفظ JSON في الشحنة + الأعمدة القديمة للأنواع
+                  الأصلية)، وبدون الصلاحية يبقى إدخال عدد الشاحنات اليدوي كما كان */}
               {canPrices ? (
-                <TruckRowsSection
-                  rows={editTruckRows}
-                  onChange={updateEditTruckRows}
-                  types={truckTypes}
-                  typesReady={truckTypesReady}
-                  onManage={() => setManageTypesOpen(true)}
-                  canManage={has('shipments.create') || has('shipments.edit')}
-                />
+                <>
+                  {/* شحنة قديمة محفوظة بأكثر من نوع شاحنة — تحذير يعرض الصفوف المخزنة كما هي:
+                      لا دمج ولا حذف ولا إعادة حساب صامتة، والمالك يصححها يدويًا بنوع واحد وعدده */}
+                  {editMultiRows.length > 0 && (
+                    <div className="sm:col-span-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-200" role="alert">
+                      <b>هذه الشحنة محفوظة بأكثر من نوع شاحنة:</b>{' '}
+                      <span className="tnum">{editMultiRows.map((r) => `${r.name || 'شاحنة'} ×${fmtNum(Number(r.count) || 0)}`).join('، ')}</span>
+                      {' '}(العدد الكلي المحفوظ: {fmtNum(Number(shipment.truckCount ?? 0) || 0)} شاحنة).
+                      الإجماليات المخزنة لن تتغير إلا عند الحفظ — اختر النوع الصحيح وعدده ثم احفظ للتصحيح.
+                    </div>
+                  )}
+                  <SingleTruckSection
+                    typeId={editTruckRows[0]?.typeId ?? ''}
+                    count={editTruckRows[0]?.count ?? '1'}
+                    onTypeChange={onEditTruckType}
+                    onCountChange={onEditTruckCount}
+                    types={truckTypes}
+                    typesReady={truckTypesReady}
+                    onManage={() => setManageTypesOpen(true)}
+                    canManage={has('shipments.create') || has('shipments.edit')}
+                  />
+                </>
               ) : (
                 <div>
                   <label className="text-xs font-medium">عدد الشاحنات</label>

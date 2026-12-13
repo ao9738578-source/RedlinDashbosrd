@@ -8,6 +8,7 @@ import { assertUniqueDeliveryNumber } from '@/lib/server/receipts'
 import { extractExtras, syncShipmentExtras } from '@/lib/server/shipment-extras-sync'
 import { shipmentFieldVisibility } from '@/lib/server/prices'
 import { resolveTruckRowsInput } from '@/lib/server/truck-types'
+import { shipmentDateIssue } from '@/lib/server/shipment-date-rule'
 
 export const dynamic = 'force-dynamic'
 
@@ -56,6 +57,10 @@ export async function POST(req: Request) {
     if (b.date) {
       const d = new Date(String(b.date))
       if (isNaN(d.getTime())) throw new ApiError(400, 'تاريخ الشحنة غير صالح — اختر تاريخًا صحيحًا')
+      // قاعدة تاريخ الشحنة: لا مستقبل ولا أقدم من سنة — رسالة عربية واضحة والحفظ ممنوع
+      const dateIssue = shipmentDateIssue(String(b.date))
+      if (dateIssue === 'future') throw new ApiError(400, 'تاريخ الشحنة لا يمكن أن يكون في المستقبل — اختر اليوم أو تاريخًا ماضيًا خلال سنة')
+      if (dateIssue === 'too_old') throw new ApiError(400, 'تاريخ الشحنة لا يمكن أن يكون أقدم من سنة — صحّح التاريخ قبل الحفظ')
     }
     // رقم الديليفري فريد على مستوى النظام — يُمنع التكرار برسالة عربية واضحة + بيانات الشحنة الموجودة
     const dn = b.deliveryNumber ? String(b.deliveryNumber).trim() : ''
