@@ -2,7 +2,7 @@
 
 import * as React from 'react'
 import useSWR from 'swr'
-import { Plus, PackageSearch, Filter, X, Search, Printer, ArrowLeft, Trash2, FileSpreadsheet, CheckSquare, Layers, Banknote, Link2, Truck, Pencil, AlertTriangle, HandCoins, TrendingUp, Settings2, Eye, EyeOff, Check, Wrench } from 'lucide-react'
+import { Plus, PackageSearch, Filter, X, Search, Printer, ArrowLeft, ArrowUp, ArrowDown, ArrowUpDown, Trash2, FileSpreadsheet, CheckSquare, Layers, Banknote, Link2, Truck, Pencil, AlertTriangle, HandCoins, TrendingUp, Settings2, Eye, EyeOff, Check, Wrench } from 'lucide-react'
 import { Card, CardContent } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
@@ -106,6 +106,28 @@ const NUM_FIELD_LABELS: Record<string, string> = {
   commission: 'عمولة المقاول', commissionCustomer: 'عمولة العميل',
   ton15: 'شاحنات 1.5 طن', ton3: 'شاحنات 3 طن', m6: 'شاحنات 6 متر',
   truckCount: 'عدد الشاحنات', policyQty: 'عدد القطع',
+}
+
+// رأس عمود قابل للترتيب — نقرة تُبدّل تصاعدي/تنازلي، والسهم على العمود النشط فقط.
+// الترتيب نفسه على الخادم (sort/dir) بعد الفلترة وقبل الترقيم — على القيمة الرقمية الخام
+function SortHeader({ label, k, sortKey, sortDir, onSort, className, title }: { label: string; k: string; sortKey: string; sortDir: 'asc' | 'desc'; onSort: (k: string) => void; className?: string; title?: string }) {
+  const active = sortKey === k
+  return (
+    <th scope="col" aria-sort={active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'} className={cn('font-medium px-4 py-3', className)}>
+      <button
+        type="button"
+        onClick={() => onSort(k)}
+        className={cn('inline-flex items-center gap-1 transition-colors hover:text-foreground', active && 'text-foreground font-semibold')}
+        title={title ?? `ترتيب حسب ${label}`}
+        aria-label={`ترتيب حسب ${label}`}
+      >
+        <span>{label}</span>
+        {active
+          ? (sortDir === 'asc' ? <ArrowUp className="size-3 shrink-0" aria-hidden="true" /> : <ArrowDown className="size-3 shrink-0" aria-hidden="true" />)
+          : <ArrowUpDown className="size-3 shrink-0 opacity-30" aria-hidden="true" />}
+      </button>
+    </th>
+  )
 }
 
 // تحقق موحّد من الأرقام السالبة — يعيد أول رسالة خطأ أو '' إذا سليم (نفس قائمة الخادم)
@@ -898,6 +920,9 @@ export function ShipmentsModule() {
   const [stoppedOnly, setStoppedOnly] = React.useState<boolean>(false)
   const [page, setPage] = React.useState(1)
   const [pageSize, setPageSize] = React.useState(10) // rows-per-page selectable from the unified pagination bar
+  // ترتيب الأعمدة — على الخادم بعد الفلترة وقبل الترقيم (sort/dir)؛ نقرة رأس العمود تُبدّل الاتجاه
+  const [sortKey, setSortKey] = React.useState<string>('')
+  const [sortDir, setSortDir] = React.useState<'asc' | 'desc'>('asc')
   const [debouncedQ, setDebouncedQ] = React.useState('')
   const [showFilters, setShowFilters] = React.useState(false)
   const [addOpen, setAddOpen] = React.useState(false)
@@ -917,6 +942,13 @@ export function ShipmentsModule() {
 
   React.useEffect(() => { const t = setTimeout(() => { setDebouncedQ(q); setPage(1) }, 350); return () => clearTimeout(t) }, [q])
 
+  // تبديل الترتيب: عمود جديد يبدأ تصاعديًا، ونفس العمود يقلب الاتجاه — مع العودة للصفحة الأولى
+  const toggleSort = (k: string) => {
+    if (sortKey === k) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
+    else { setSortKey(k); setSortDir('asc') }
+    setPage(1)
+  }
+
   // زر «تسجيل شحنة جديدة» السريع في الرئيسية — يفتح نافذة الإنشاء جاهزة مباشرة
   React.useEffect(() => {
     const open = () => { if (has('shipments.create')) setAddOpen(true) }
@@ -932,6 +964,7 @@ export function ShipmentsModule() {
   if (province !== 'all') params.set('province', province)
   if (dateFilter) params.set('date', dateFilter)
   if (stoppedOnly) params.set('stopped', '1')
+  if (sortKey) { params.set('sort', sortKey); params.set('dir', sortDir) }
   params.set('page', String(page))
   params.set('pageSize', String(pageSize))
   const { data, error, isLoading, mutate } = useSWR<ShipmentsResponse>(`/api/shipments?${params.toString()}`, fetcher, { keepPreviousData: true, refreshInterval: 30000 })
@@ -1322,6 +1355,10 @@ export function ShipmentsModule() {
             // B — نفس خلايا الجدول: القيم المضروبة حتى تجمع بطاقة الصف إلى صافيها
             const rowQty = s.perTruckPricing ? Math.max(1, Number(s.truckCount ?? 1) || 1) : 1
             const fq = (v: number | null | undefined) => (Number(v ?? 0) || 0) * rowQty
+            // صافي الربح — من نفس إجماليات الخادم المضروبة (إجمالي العميل − إجمالي المقاول)
+            const mGrand = s.grand != null ? Number(s.grand) : Math.round((((Number(s.freightTotal ?? s.freightCost ?? 0) || 0) + (Number(s.agingCustomer ?? 0) || 0) + (Number(s.overnightCustomer ?? 0) || 0) + (Number(s.transferCustomer ?? 0) || 0) + (Number(s.dropCustomer ?? 0) || 0) + (Number(s.commissionCustomer ?? 0) || 0)) * rowQty) * 100) / 100
+            const mCon = s.contractorTotal != null ? Number(s.contractorTotal) : Math.round((((Number(s.totalSuppliers ?? 0) || 0) + (Number(s.aging ?? 0) || 0) + (Number(s.overnight ?? 0) || 0) + (Number(s.transfer ?? 0) || 0) + (Number(s.drop ?? 0) || 0) + (Number(s.commission ?? 0) || 0)) * rowQty) * 100) / 100
+            const mNet = s.tripMargin != null ? Number(s.tripMargin) : Math.round((mGrand - mCon) * 100) / 100
             const sizeTone = s.loadType === '1.5TON' ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300'
               : s.loadType === '3TON' ? 'bg-teal-100 text-teal-700 dark:bg-teal-900/40 dark:text-teal-300'
               : 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
@@ -1487,6 +1524,16 @@ export function ShipmentsModule() {
                     </div>
                   )}
                 </div>
+                {/* صافي الربح — نفس رقم الخادم مع الحسبة الظاهرة «إجمالي العميل − إجمالي المقاول» — لا إجمالي صامت */}
+                {cols.margin && (
+                  <div className="rounded-lg border border-primary/25 bg-primary/5 px-2.5 py-1.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[10px] font-semibold">صافي الربح (إجمالي العميل − إجمالي المقاول)</div>
+                      <div className="text-[10px] text-muted-foreground tnum num-ltr">{fmtNum(mGrand)} − {fmtNum(mCon)}</div>
+                    </div>
+                    <span className={cn('text-sm font-bold tnum num-ltr shrink-0', mNet >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400')}>{fmtNum(mNet)} ج.م</span>
+                  </div>
+                )}
                 {/* ذيل البطاقة: أزرار الإجراءات بحجم مناسب للمس */}
                 {cols.actions && (
                   <div className="flex items-center gap-2 pt-2 border-t border-border/60">
@@ -1538,16 +1585,16 @@ export function ShipmentsModule() {
                     {allOnPageSelected && <CheckSquare className="size-3.5" />}
                   </button>
                 </th>
-                {cols.shipmentNo && <th scope="col" className="font-medium px-4 py-3 text-center w-28">رقم الشحنة</th>}
-                {cols.customer && <th scope="col" className="font-medium px-4 py-3">العميل / المستلم</th>}
+                {cols.shipmentNo && <SortHeader label="رقم الشحنة" k="shipmentNo" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center w-28" />}
+                {cols.customer && <SortHeader label="العميل / المستلم" k="customer" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} />}
                 {cols.destination && <th scope="col" className="font-medium px-4 py-3 w-36">الجهة</th>}
                 {cols.pieces && <th scope="col" className="font-medium px-4 py-3 text-center w-20" title="كام قطعة">القطع</th>}
                 {cols.loadType && <th scope="col" className="font-medium px-4 py-3 text-center w-24" title="أدوات التحميل / نوع الحمولة">أدوات التحميل</th>}
-                {cols.loadType && <th scope="col" className="font-medium px-4 py-3 text-center w-28" title="نوع الشاحنة">نوع الشاحنة</th>}
-                {cols.loadType && <th scope="col" className="font-medium px-4 py-3 text-center w-20" title="عدد العربيات">عدد العربيات</th>}
-                {cols.contractor && <th scope="col" className="font-medium px-4 py-3 w-28">المقاول</th>}
-                {cols.date && <th scope="col" className="font-medium px-4 py-3 text-center w-28">التاريخ</th>}
-                {cols.status && <th scope="col" className="font-medium px-4 py-3 text-center w-32">الحالة</th>}
+                {cols.loadType && <SortHeader label="نوع الشاحنة" k="truckType" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center w-28" title="نوع الشاحنة" />}
+                {cols.loadType && <SortHeader label="عدد العربيات" k="truckCount" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center w-20" title="عدد العربيات" />}
+                {cols.contractor && <SortHeader label="المقاول" k="contractor" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="w-28" />}
+                {cols.date && <SortHeader label="التاريخ" k="date" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center w-28" />}
+                {cols.status && <SortHeader label="الحالة" k="status" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-center w-32" />}
                 {/* بنود النقلة الإضافية — صلاحية العمود + shipments.extras.view */}
                 {cols.aging && <th scope="col" className="font-medium px-4 py-3 text-left w-20" title="التعتيق">تعتيق</th>}
                 {cols.overnight && <th scope="col" className="font-medium px-4 py-3 text-left w-20" title="المبيت">مبيت</th>}
@@ -1558,11 +1605,12 @@ export function ShipmentsModule() {
                 {cols.suppliers && <th scope="col" className="font-medium px-4 py-3 text-left w-24" title="مجموع بنود المقاول (تعتيق + مبيت + تحويلة + دروب + عمولة)">بنود المقاول</th>}
                 {cols.freight && <th scope="col" className="font-medium px-4 py-3 text-left w-24">نولون العميل</th>}
                 {cols.suppliers && <th scope="col" className="font-medium px-4 py-3 text-left w-24">نولون المقاول</th>}
-                {cols.margin && <th scope="col" className="font-medium px-4 py-3 text-left w-24">هامش الربح</th>}
                 {/* إجمالي العميل لكل صف — نولون العميل + بنود العميل الإضافية */}
-                {cols.grand && <th className="font-semibold px-4 py-3 text-left w-26 text-primary" title="إجمالي العميل = نولون العميل + بنود العميل">إجمالي العميل</th>}
+                {cols.grand && <SortHeader label="إجمالي العميل" k="customerTotal" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="font-semibold text-left w-26 text-primary" title="إجمالي العميل = نولون العميل + بنود العميل" />}
                 {/* إجمالي المقاول لكل صف — نولون المقاول + بنود المقاول الإضافية */}
-                {cols.suppliers && <th className="font-semibold px-4 py-3 text-left w-26 text-foreground" title="إجمالي المقاول = نولون المقاول + بنود المقاول">إجمالي المقاول</th>}
+                {cols.suppliers && <SortHeader label="إجمالي المقاول" k="contractorTotal" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="font-semibold text-left w-26 text-foreground" title="إجمالي المقاول = نولون المقاول + بنود المقاول" />}
+                {/* صافي الربح يأتي مباشرة بعد الإجماليين اللذين يُحسب منهما — لا صافي بجانب النولون وحده */}
+                {cols.margin && <SortHeader label="هامش الربح" k="net" sortKey={sortKey} sortDir={sortDir} onSort={toggleSort} className="text-left w-24" title="هامش الربح = إجمالي العميل − إجمالي المقاول" />}
                 {cols.actions && <th scope="col" className="font-medium px-4 py-3 text-center w-24 print:hidden">إجراءات</th>}
               </tr>
             </thead>
@@ -1724,18 +1772,13 @@ export function ShipmentsModule() {
                           <span className="num-ltr">{s.totalSuppliers != null ? fmtNum(fq(s.totalSuppliers)) : '-'}</span>
                         </td>
                       )}
-                      {cols.margin && (
-                        <td className={cn('px-4 py-3 align-middle text-left font-bold tnum whitespace-nowrap', tripMargin >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400')} title="هامش الربح = إجمالي العميل − إجمالي المقاول">
-                          <span className="num-ltr">{fmtNum(tripMargin)}</span>
-                        </td>
-                      )}
                       {cols.grand && (
-                        <td className="px-4 py-3 align-middle text-left font-bold tnum whitespace-nowrap text-primary" onClick={() => setSelected(s.id)} title="إجمالي العميل = نولون العميل + بنود العميل (تعتيق + مبيت + تحويلة + دروب)">
+                        <td className="px-4 py-3 align-middle text-left font-bold tnum whitespace-nowrap text-primary cursor-pointer" onClick={() => setSelected(s.id)} title="إجمالي العميل = نولون العميل + بنود العميل (تعتيق + مبيت + تحويلة + دروب)">
                           <span className="num-ltr">{fmtNum(s.grand ?? rowTotal)}</span>
                         </td>
                       )}
                       {cols.suppliers && (
-                        <td className="px-4 py-3 align-middle text-left font-bold tnum whitespace-nowrap text-foreground" onClick={() => setSelected(s.id)} title="إجمالي المقاول = نولون المقاول + بنود المقاول (تعتيق + مبيت + تحويلة + دروب + عمولة)">
+                        <td className="px-4 py-3 align-middle text-left font-bold tnum whitespace-nowrap text-foreground cursor-pointer" onClick={() => setSelected(s.id)} title="إجمالي المقاول = نولون المقاول + بنود المقاول (تعتيق + مبيت + تحويلة + دروب + عمولة)">
                           {(() => {
                             const conTotal = s.contractorTotal ?? ((Number(s.totalSuppliers ?? 0) || 0)
                               + (Number(s.aging ?? 0) || 0)
@@ -1745,6 +1788,12 @@ export function ShipmentsModule() {
                               + (Number(s.commission ?? 0) || 0))
                             return <span className="num-ltr">{conTotal > 0 ? fmtNum(conTotal) : '-'}</span>
                           })()}
+                        </td>
+                      )}
+                      {/* صافي الربح — مباشرة بعد الإجماليين اللذين يُحسب منهما (نفس رقم الخادم) */}
+                      {cols.margin && (
+                        <td className={cn('px-4 py-3 align-middle text-left font-bold tnum whitespace-nowrap', tripMargin >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400')} title="هامش الربح = إجمالي العميل − إجمالي المقاول">
+                          <span className="num-ltr">{fmtNum(tripMargin)}</span>
                         </td>
                       )}
                       {cols.actions && (
@@ -2563,6 +2612,19 @@ function ShipmentDetail({ id, onBack, onChanged }: { id: string; onBack: () => v
     - ((Number(shipment.totalSuppliers ?? 0) || 0) + (Number(shipment.aging ?? 0) || 0) + (Number(shipment.overnight ?? 0) || 0) + (Number(shipment.transfer ?? 0) || 0) + (Number(shipment.drop ?? 0) || 0) + (Number(shipment.commission ?? 0) || 0)))
   // النموذج الجديد: عدد العربيات المحفوظ هو المضاعِف (للحسبة الظاهرة «قيمة العربة × العدد»)
   const detailQty = shipment.perTruckPricing ? Math.max(1, Number(shipment.truckCount ?? 1) || 1) : 1
+  // تفاصيل بطاقات الإجماليات — الأرقام نفسها التي يُحسب منها صافي الربح:
+  // إجمالي العميل = (نولون العميل + بنود العميل) × عدد العربيات — وكذلك المقاول.
+  // النولون وحده يظهر سطرًا تفصيليًا داخل البطاقة — لا رقم رئيسي بنولون فقط ولا إجمالي صامت
+  const r2d = (x: number) => Math.round(x * 100) / 100
+  const detailCustItems = (Number(shipment.agingCustomer ?? 0) || 0) + (Number(shipment.overnightCustomer ?? 0) || 0) + (Number(shipment.transferCustomer ?? 0) || 0) + (Number(shipment.dropCustomer ?? 0) || 0) + (Number(shipment.commissionCustomer ?? 0) || 0)
+  const detailConItems = (Number(shipment.aging ?? 0) || 0) + (Number(shipment.overnight ?? 0) || 0) + (Number(shipment.transfer ?? 0) || 0) + (Number(shipment.drop ?? 0) || 0) + (Number(shipment.commission ?? 0) || 0)
+  const detailCustFreight = Number(shipment.freightTotal ?? shipment.freightCost ?? 0) || 0
+  const detailConFreight = Number(shipment.totalSuppliers ?? 0) || 0
+  const detailCustTotal = shipment.grand != null ? r2d(Number(shipment.grand)) : r2d((detailCustFreight + detailCustItems) * detailQty)
+  const detailConTotal = shipment.contractorTotal != null ? r2d(Number(shipment.contractorTotal)) : r2d((detailConFreight + detailConItems) * detailQty)
+  const detailTripMargin = shipment.tripMargin != null ? r2d(Number(shipment.tripMargin)) : r2d(detailCustTotal - detailConTotal)
+  // بنود النقلة داخل البطاقات تُعرض لمن يملك صلاحية الأسعار أو البنود (نفس حُكم بطاقة المبالغ أدناه)
+  const detailShowItems = canPrices || canExtras
   // تحقق فوري لمبالغ تسوية COD — منع الإرسال بمبالغ غير صالحة برسالة واضحة قبل الخادم
   // (الخادم يرفض صفر/سالب — كان المستخدم يكتشف ذلك بعد الحفظ فقط)
   const codCustomerNum = Number(codCustomerAmount)
@@ -2698,10 +2760,27 @@ function ShipmentDetail({ id, onBack, onChanged }: { id: string; onBack: () => v
       if (neg) { setEditErr(neg); setEditLoading(false); return }
       const payload: Record<string, unknown> = {}
       for (const k of SHIPMENT_EDIT_TEXT_FIELDS) payload[k] = ev[k] ?? ''
+      // الشحنات القديمة (perTruckPricing=false): المبالغ المخزنة لكل النقلة بعدد محفوظ —
+      // تغيير عدد العربيات يعني إعادة كتابة الإجماليات بالعدد الجديد: المخزن × (الجديد ÷ المحفوظ)
+      // بنفس نسبة المعاينة الحية في الملخص — المخزون القديم لا يتغير إلا هنا (عند الحفظ الفعلي)،
+      // والحقول المرجعية (سعر البيع/التحصيل/المرتجع/أخرى) وتكلفة النولون الاحتياطية لا تُضرب
+      const legacyShipment = !(shipment as any)?.perTruckPricing
+      const savedQty = Math.max(1, Number(shipment?.truckCount ?? 1) || 1)
+      const newQtyRaw = Number(ev.truckCount)
+      const newQty = Math.max(1, Number.isFinite(newQtyRaw) && newQtyRaw > 0 ? newQtyRaw : savedQty)
+      const LEGACY_SCALE_FIELDS = new Set<string>([
+        'freightTotal', 'totalSuppliers', 'aging', 'overnight', 'transfer', 'drop', 'commission',
+        'agingCustomer', 'overnightCustomer', 'transferCustomer', 'dropCustomer', 'commissionCustomer',
+      ])
       // الحقول التشغيلية (كميات) تُرسل لكل من يملك التعديل — المبالغ والبنود لمن يملك صلاحية الأسعار
       for (const k of SHIPMENT_EDIT_NUM_FIELDS) {
         if (!canPrices && !(SHIPMENT_EDIT_COUNT_FIELDS as readonly string[]).includes(k)) continue
-        payload[k] = ev[k] ?? ''
+        let v: unknown = ev[k] ?? ''
+        if (legacyShipment && canPrices && LEGACY_SCALE_FIELDS.has(k) && v !== '' && v != null) {
+          const n = Number(v)
+          if (Number.isFinite(n)) v = String(Math.round(n * newQty / savedQty * 100) / 100)
+        }
+        payload[k] = v
       }
       // A1/A2 — صفوف الشاحنات تُرسل فقط عند لمسها: تعديل العدد في نافذة التعديل كان
       // يُحدّث truckCount ويترك JSON الصفوف ستاليًا — فتظهر التفاصيل «جامبو ×2» لشحنة
@@ -2785,30 +2864,48 @@ function ShipmentDetail({ id, onBack, onChanged }: { id: string; onBack: () => v
         </CardContent>
       </Card>
 
-      {/* شريط هامش الربح — كل خانة تظهر وفق صلاحية عمودها (نولون/تكلفة/هامش).
-          النموذج الجديد: القيم المضروبة مع إظهار الحسبة «قيمة العربة × العدد» — لا إجمالي صامت */}
+      {/* شريط الإجماليات — كل بطاقة تُظهر الإجمالي نفسه الذي يُحسب منه صافي الربح
+          (نولون + بنود × عدد العربيات) مع الحسبة الظاهرة، والنولون وحده سطر تفصيلي
+          داخل البطاقة — لا رقم رئيسي بنولون فقط ولا إجمالي صامت */}
       {(cols.freight || cols.suppliers || cols.margin) && (
         <Card className="border-primary/30 bg-primary/5">
           <CardContent className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
             {cols.freight && (
               <div>
-                <div className="text-xs text-muted-foreground">نولون العميل (بيع)</div>
-                <div className="text-lg font-bold tnum num-ltr">{fmtNum(detailQty > 1 ? Math.round((Number(shipment.freightTotal ?? 0) || 0) * detailQty * 100) / 100 : (Number(shipment.freightTotal ?? 0) || 0))} ج.م</div>
-                {detailQty > 1 && (Number(shipment.freightTotal ?? 0) || 0) > 0 && <div className="text-[10px] text-muted-foreground tnum num-ltr">{fmtNum(Number(shipment.freightTotal ?? 0))} × {fmtNum(detailQty)}</div>}
+                <div className="text-xs text-muted-foreground">إجمالي العميل (نولون + بنود العميل){detailQty > 1 ? ` — ${fmtNum(detailQty)} عربيات` : ''}</div>
+                <div className="text-lg font-bold tnum num-ltr text-primary">{fmtNum(detailCustTotal)} ج.م</div>
+                <div className="text-[10px] text-muted-foreground tnum num-ltr">
+                  نولون العميل: {fmtNum(detailCustFreight)}{detailQty > 1 && detailCustFreight > 0 ? ` × ${fmtNum(detailQty)} = ${fmtNum(r2d(detailCustFreight * detailQty))}` : ''}
+                </div>
+                {detailShowItems && detailCustItems > 0 && (
+                  <div className="text-[10px] text-muted-foreground tnum num-ltr">
+                    بنود العميل: {fmtNum(detailCustItems)}{detailQty > 1 ? ` × ${fmtNum(detailQty)} = ${fmtNum(r2d(detailCustItems * detailQty))}` : ''}
+                  </div>
+                )}
               </div>
             )}
             {cols.suppliers && (
               <div className={cn(cols.freight && 'sm:border-x sm:border-border/60')}>
-                <div className="text-xs text-muted-foreground">نولون المقاول (تكلفة)</div>
-                <div className="text-lg font-bold tnum num-ltr">{fmtNum(detailQty > 1 ? Math.round((Number(shipment.totalSuppliers ?? 0) || 0) * detailQty * 100) / 100 : (Number(shipment.totalSuppliers ?? 0) || 0))} ج.م</div>
-                {detailQty > 1 && (Number(shipment.totalSuppliers ?? 0) || 0) > 0 && <div className="text-[10px] text-muted-foreground tnum num-ltr">{fmtNum(Number(shipment.totalSuppliers ?? 0))} × {fmtNum(detailQty)}</div>}
+                <div className="text-xs text-muted-foreground">إجمالي المقاول (نولون + بنود المقاول){detailQty > 1 ? ` — ×${fmtNum(detailQty)}` : ''}</div>
+                <div className="text-lg font-bold tnum num-ltr">{fmtNum(detailConTotal)} ج.م</div>
+                <div className="text-[10px] text-muted-foreground tnum num-ltr">
+                  نولون المقاول: {fmtNum(detailConFreight)}{detailQty > 1 && detailConFreight > 0 ? ` × ${fmtNum(detailQty)} = ${fmtNum(r2d(detailConFreight * detailQty))}` : ''}
+                </div>
+                {detailShowItems && detailConItems > 0 && (
+                  <div className="text-[10px] text-muted-foreground tnum num-ltr">
+                    بنود المقاول: {fmtNum(detailConItems)}{detailQty > 1 ? ` × ${fmtNum(detailQty)} = ${fmtNum(r2d(detailConItems * detailQty))}` : ''}
+                  </div>
+                )}
               </div>
             )}
             {cols.margin && (
               <div>
-                <div className="text-xs text-muted-foreground">هامش الربح (إجمالي العميل − إجمالي المقاول)</div>
-                <div className={cn('text-lg font-bold tnum num-ltr', tripMargin >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400')}>
-                  {fmtNum(tripMargin)} ج.م
+                <div className="text-xs text-muted-foreground">صافي الربح (إجمالي العميل − إجمالي المقاول)</div>
+                <div className={cn('text-lg font-bold tnum num-ltr', detailTripMargin >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-700 dark:text-rose-400')}>
+                  {fmtNum(detailTripMargin)} ج.م
+                </div>
+                <div className="text-[10px] text-muted-foreground tnum num-ltr">
+                  {fmtNum(detailCustTotal)} − {fmtNum(detailConTotal)} = {fmtNum(detailTripMargin)}
                 </div>
               </div>
             )}
@@ -3259,33 +3356,52 @@ function ShipmentDetail({ id, onBack, onChanged }: { id: string; onBack: () => v
                       })()}
                     </div>
                     {/* ملخص الإجماليات والربح النهائي — A3: النموذج الجديد يضرب في عدد العربيات
-                        مع إظهار الحسبة «قيمة العربة × العدد = الإجمالي» بجوار كل إجمالي */}
+                        مع إظهار الحسبة «قيمة العربة × العدد = الإجمالي» بجوار كل إجمالي.
+                        الشحنات القديمة (perTruckPricing=false): المبالغ المخزنة لكل النقلة بعدد
+                        محفوظ — الحسبة الحية = (المخزن ÷ العدد المحفوظ) × العدد الحالي، وسعر
+                        العربة المشتق يُعرض مقرّبًا ومعلمًا «مشتق» دون كتابته على الخادم —
+                        لا يتغير أي مخزون إلا عند الحفظ */}
                     {(() => {
                       const freight = Number(ev?.freightTotal ?? 0) || 0
                       const cost = Number(ev?.totalSuppliers ?? 0) || 0
                       const custItems = Number(ev?.agingCustomer ?? 0) + Number(ev?.overnightCustomer ?? 0) + Number(ev?.transferCustomer ?? 0) + Number(ev?.dropCustomer ?? 0) + Number(ev?.commissionCustomer ?? 0)
                       const conItems = Number(ev?.aging ?? 0) + Number(ev?.overnight ?? 0) + Number(ev?.transfer ?? 0) + Number(ev?.drop ?? 0) + Number(ev?.commission ?? 0)
-                      // المضاعِف: الشحنات المُنشأة بالنموذج الجديد (perTruckPricing) × عدد العربيات — القديمة كما هي
-                      const qty = (shipment as any)?.perTruckPricing ? Math.max(1, Number(ev?.truckCount ?? 1) || 1) : 1
-                      const perTruckCust = Math.round((freight + custItems) * 100) / 100
-                      const perTruckCon = Math.round((cost + conItems) * 100) / 100
-                      const custTotal = Math.round(perTruckCust * qty * 100) / 100
-                      const conTotal = Math.round(perTruckCon * qty * 100) / 100
+                      const isPerTruck = !!(shipment as any)?.perTruckPricing
+                      const savedQty = isPerTruck ? 1 : Math.max(1, Number(shipment?.truckCount ?? 1) || 1)
+                      const qty = isPerTruck
+                        ? Math.max(1, Number(ev?.truckCount ?? 1) || 1)
+                        : Math.max(1, Number(ev?.truckCount ?? 0) || savedQty)
+                      const div = isPerTruck ? 1 : savedQty
+                      const custSum = freight + custItems
+                      const conSum = cost + conItems
+                      // قيمة العربة للعرض (مقرّبة) — للقديم تُشتق من المخزن ÷ العدد المحفوظ
+                      const perTruckCust = Math.round(custSum / div * 100) / 100
+                      const perTruckCon = Math.round(conSum / div * 100) / 100
+                      // الإجمالي الحي من النسبة الدقيقة للمخزن (المخزن × العدد الحالي ÷ العدد المحفوظ) — لا تغيير بالتقريب
+                      const custTotal = Math.round(custSum * qty / div * 100) / 100
+                      const conTotal = Math.round(conSum * qty / div * 100) / 100
+                      // المخزن لا يقسم على العدد المحفوظ قسمة سليمة؟ قيمة العربة تُعرض مقرّبة ومعلمة «مشتق»
+                      const custDerived = !isPerTruck && Math.abs(perTruckCust * div - custSum) > 0.005
+                      const conDerived = !isPerTruck && Math.abs(perTruckCon * div - conSum) > 0.005
                       if (!custTotal && !conTotal) return null
                       const profit = Math.round((custTotal - conTotal) * 100) / 100
-                      const perTruckHint = (perTruck: number) => (qty > 1 && perTruck > 0 ? `${fmtNum(perTruck)} × ${fmtNum(qty)}` : '')
+                      const perTruckHint = (perTruck: number, derived: boolean) => {
+                        if (qty > 1 && perTruck > 0) return `${fmtNum(perTruck)} × ${fmtNum(qty)}${derived ? ' (مشتق)' : ''}`
+                        if (derived && perTruck > 0) return `${fmtNum(perTruck)} (مشتق)`
+                        return ''
+                      }
                       return (
                         <div className="rounded-lg border border-primary/30 bg-card p-2.5 space-y-2">
                           <div className="grid grid-cols-3 gap-2">
                             <div>
                               <div className="text-[10px] text-muted-foreground">إجمالي العميل</div>
                               <div className="text-sm font-bold tnum num-ltr text-primary">{fmtNum(custTotal)} ج.م</div>
-                              {perTruckHint(perTruckCust) && <div className="text-[10px] text-muted-foreground tnum num-ltr">{perTruckHint(perTruckCust)}</div>}
+                              {perTruckHint(perTruckCust, custDerived) && <div className="text-[10px] text-muted-foreground tnum num-ltr">{perTruckHint(perTruckCust, custDerived)}</div>}
                             </div>
                             <div>
                               <div className="text-[10px] text-muted-foreground">إجمالي المقاول</div>
                               <div className="text-sm font-bold tnum num-ltr text-foreground">{fmtNum(conTotal)} ج.م</div>
-                              {perTruckHint(perTruckCon) && <div className="text-[10px] text-muted-foreground tnum num-ltr">{perTruckHint(perTruckCon)}</div>}
+                              {perTruckHint(perTruckCon, conDerived) && <div className="text-[10px] text-muted-foreground tnum num-ltr">{perTruckHint(perTruckCon, conDerived)}</div>}
                             </div>
                             <div>
                               <div className="text-[10px] text-muted-foreground">صافي الربح</div>
@@ -3295,9 +3411,11 @@ function ShipmentDetail({ id, onBack, onChanged }: { id: string; onBack: () => v
                               {qty > 1 && <div className="text-[10px] text-muted-foreground">للعربة × {fmtNum(qty)}</div>}
                             </div>
                           </div>
-                          {qty > 1 && (
+                          {(qty > 1 || (!isPerTruck && qty !== savedQty)) && (
                             <div className="text-[10px] text-muted-foreground border-t border-primary/15 pt-1.5">
-                              المبالغ بالأعلى لـ عربة واحدة — الإجماليات = عدد العربيات ({fmtNum(qty)}) × قيمة العربة
+                              {isPerTruck
+                                ? `المبالغ بالأعلى لـ عربة واحدة — الإجماليات = عدد العربيات (${fmtNum(qty)}) × قيمة العربة`
+                                : `المبالغ المخزنة لكل النقلة (عدد محفوظ: ${fmtNum(savedQty)}) — الإجماليات = (المخزن ÷ ${fmtNum(savedQty)}) × العدد الحالي (${fmtNum(qty)}) — لا يتغير المخزون إلا بالحفظ`}
                             </div>
                           )}
                         </div>

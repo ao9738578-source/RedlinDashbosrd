@@ -245,6 +245,69 @@ export async function listShipments(q: URLSearchParams, user?: { permissions: st
     const enriched = enrichShipment(s, links, vis)
     return { ...enriched, stopped: s._stopped }
   })
+
+  // ── ترتيب الأعمدة (sort/dir) — بعد الفلترة والبحث وقبل الترقيم ──
+  // الترتيب على القيمة الرقمية الخام لا على النص المنسق: إجمالي العميل/المقاول/الصافي
+  // تُحسب من القيم المحفوظة × عدد العربيات (نفس صيغة enrichShipment) — الفارغ يبقى أخيرًا
+  // في الاتجاهين. بلا sort يبقى الترتيب الافتراضي (الأحدث تاريخًا) كما هو تمامًا.
+  const SORT_KEY = q.get('sort') ?? ''
+  const SORT_DIR = q.get('dir') === 'desc' ? -1 : 1
+  const SORTABLE = new Set(['shipmentNo', 'date', 'customer', 'contractor', 'truckType', 'truckCount', 'customerTotal', 'contractorTotal', 'net', 'status'])
+  if (SORT_KEY && SORTABLE.has(SORT_KEY)) {
+    const effCountS = (s: (typeof filteredRows)[number]) => (s as any).perTruckPricing ? Math.max(1, Number((s as any).truckCount ?? 1) || 1) : 1
+    const perTruckMul = (v: number, s: (typeof filteredRows)[number]) => round2(v * effCountS(s))
+    // اسم نوع الشاحنة كما يظهر في عمود القائمة: JSON الصفوف (الاسم الحي من جدول الأنواع
+    // أو المخزن احتياطًا) ثم أعمدة المقاسات ثم نوع الحمولة — نفس منطق الواجهة
+    const typeRows = await db.truckType.findMany({ select: { id: true, name: true } })
+    const typeNameById = new Map(typeRows.map((t) => [t.id, t.name]))
+    const truckTypeNameOf = (s: (typeof filteredRows)[number]): string => {
+      if ((s as any).truckRows) {
+        try {
+          const parsed = JSON.parse(String((s as any).truckRows))
+          if (Array.isArray(parsed) && parsed.length) {
+            const first = parsed[0]
+            return typeNameById.get(String(first?.typeId)) ?? String(first?.name ?? '')
+          }
+        } catch { /* JSON غير صالح — الأعمدة القديمة */ }
+      }
+      if (Number(s.ton15 ?? 0) > 0) return 'شاحنة 1.5 طن'
+      if (Number(s.ton3 ?? 0) > 0) return 'شاحنة 3 طن'
+      if (Number(s.m6 ?? 0) > 0) return 'شاحنة 6 متر'
+      if (s.loadType === '1.5TON') return 'شاحنة 1.5 طن'
+      if (s.loadType === '3TON') return 'شاحنة 3 طن'
+      if (s.loadType === '6M') return 'شاحنة 6 متر'
+      return ''
+    }
+    const sortValue = (s: (typeof filteredRows)[number]): number | string => {
+      switch (SORT_KEY) {
+        case 'shipmentNo': return String(s.shipmentNo ?? '')
+        case 'date': return s.date ? new Date(s.date).getTime() : NaN
+        case 'customer': return String(s.customer?.name || s.recipientName || '')
+        case 'contractor': return String(s.contractor?.name || '')
+        case 'truckType': return truckTypeNameOf(s)
+        case 'truckCount': return Number(s.truckCount ?? 0) || 0
+        case 'customerTotal': return perTruckMul(rowGrand(s), s)
+        case 'contractorTotal': return perTruckMul(rowContractorTotal(s), s)
+        case 'net': return perTruckMul(round2(rowGrand(s) - rowContractorTotal(s)), s)
+        case 'status': return String(s.status ?? '')
+        default: return ''
+      }
+    }
+    items.sort((a, b) => {
+      const va = sortValue(a as any)
+      const vb = sortValue(b as any)
+      const na = va === '' || Number.isNaN(va)
+      const nb = vb === '' || Number.isNaN(vb)
+      if (na && nb) return 0
+      if (na) return 1 // الفارغ أخيرًا في الاتجاهين
+      if (nb) return -1
+      const c = typeof va === 'number' && typeof vb === 'number'
+        ? va - vb
+        : String(va).localeCompare(String(vb), 'ar', { numeric: true })
+      return SORT_DIR === -1 ? -c : c
+    })
+  }
+
   const pageRaw = Number(q.get('page') ?? 1)
   const pageSizeRaw = Number(q.get('pageSize') ?? 20)
   const page = Number.isFinite(pageRaw) && pageRaw >= 1 ? Math.floor(pageRaw) : 1
