@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev -p 3000 2>&1 | tee dev.log",
     "postinstall": "prisma generate",
-    "build": "prisma generate && prisma db push && next build",
+    "build": "prisma generate && next build",
     "start": "npx prisma db push --accept-data-loss && next start -p ${PORT:-3000}",
     "lint": "eslint .",
     "db:push": "node scripts/db-sync.mjs",
